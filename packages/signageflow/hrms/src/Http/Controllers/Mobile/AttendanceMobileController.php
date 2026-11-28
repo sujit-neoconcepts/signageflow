@@ -52,7 +52,9 @@ class AttendanceMobileController extends Controller
                 'emp_code' => $employee->emp_code,
                 'full_name' => $employee->full_name,
                 'geofence_mode' => $employee->geofence_mode,
-                'selfie_required' => $employee->selfie_required ?? $employee->workLocation?->require_selfie ?? false,
+                'selfie_required' => $employee->selfie_required !== null
+                    ? (bool) $employee->selfie_required
+                    : (bool) ($employee->workLocation?->require_selfie ?? false),
                 'mobile_attendance_enabled' => $employee->mobile_attendance_enabled,
             ],
             'shift' => $shift ? [
@@ -94,7 +96,7 @@ class AttendanceMobileController extends Controller
             'latitude' => 'required|numeric|between:-90,90',
             'longitude' => 'required|numeric|between:-180,180',
             'work_location_id' => 'nullable|exists:hrms_work_locations,id',
-            'selfie' => 'nullable|image|max:5120',
+            'selfie' => 'nullable|image|max:10240',
             'device_meta' => 'nullable|array',
         ]);
 

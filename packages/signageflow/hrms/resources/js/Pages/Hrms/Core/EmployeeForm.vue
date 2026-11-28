@@ -68,6 +68,11 @@ const geofenceOpts = [
     { id: "flag", label: "Allow & Flag" },
     { id: "bypass", label: "Bypass" },
 ];
+const selfieOpts = [
+    { id: "inherit", label: "Inherit Location" },
+    { id: "true", label: "Require Selfie (Always)" },
+    { id: "false", label: "Disable Selfie (Never)" },
+];
 
 const form = useForm({
     emp_code: props.employee?.emp_code ?? "",
@@ -89,6 +94,10 @@ const form = useForm({
     l2_approver_id: findOpt(approverOpts, props.employee?.l2_approver_id ?? ""),
     backup_approver_id: findOpt(approverOpts, props.employee?.backup_approver_id ?? ""),
     geofence_mode: findOpt(geofenceOpts, props.employee?.geofence_mode ?? "inherit"),
+    selfie_required: findOpt(
+        selfieOpts,
+        props.employee?.selfie_required === true ? "true" : props.employee?.selfie_required === false ? "false" : "inherit"
+    ),
     mobile_attendance_enabled: props.employee?.mobile_attendance_enabled ?? true,
     kiosk_pin: "",
     official_email: props.employee?.official_email ?? "",
@@ -126,6 +135,7 @@ const submitForm = () => {
         l2_approver_id: unwrap(data.l2_approver_id),
         backup_approver_id: unwrap(data.backup_approver_id),
         geofence_mode: unwrap(data.geofence_mode),
+        selfie_required: data.selfie_required?.id === "true" ? true : (data.selfie_required?.id === "false" ? false : null),
     }));
 
     if (isEdit) {
@@ -204,6 +214,9 @@ const submitForm = () => {
                         </FormField>
                         <FormField label="Geofence Mode" :error="form.errors.geofence_mode">
                             <FormControl v-model="form.geofence_mode" :options="geofenceOpts" />
+                        </FormField>
+                        <FormField label="Selfie Requirement" :error="form.errors.selfie_required" help="Inherit from Work Location, or force Enable/Disable for this employee">
+                            <FormControl v-model="form.selfie_required" :options="selfieOpts" />
                         </FormField>
                         <FormField label="L1 Approver" :error="form.errors.l1_approver_id">
                             <FormControl v-model="form.l1_approver_id" :options="approverOpts" />

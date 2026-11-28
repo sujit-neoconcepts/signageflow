@@ -85,6 +85,8 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
         final picked = await ImagePicker().pickImage(
           source: ImageSource.camera,
           preferredCameraDevice: CameraDevice.front,
+          maxWidth: 1024,
+          maxHeight: 1024,
           imageQuality: 70,
         );
         if (picked == null) {
