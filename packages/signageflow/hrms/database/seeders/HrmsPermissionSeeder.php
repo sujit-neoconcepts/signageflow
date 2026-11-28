@@ -34,21 +34,23 @@ class HrmsPermissionSeeder extends Seeder
     {
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
-        $all = [];
+        $permissionModels = [];
         foreach ($this->permissions as $module => $actions) {
             foreach ($actions as $action) {
                 $name = $module.'_'.$action;
-                $all[] = $name;
-                Permission::firstOrCreate(['name' => $name]);
+                $permissionModels[$name] = Permission::firstOrCreate([
+                    'name' => $name,
+                    'guard_name' => 'web',
+                ]);
             }
         }
 
-        if ($admin = Role::where('name', 'admin')->first()) {
-            $admin->givePermissionTo($all);
+        if ($admin = Role::where('name', 'admin')->where('guard_name', 'web')->first()) {
+            $admin->givePermissionTo(array_values($permissionModels));
         }
 
-        if ($manager = Role::where('name', 'manager')->first()) {
-            $manager->givePermissionTo([
+        if ($manager = Role::where('name', 'manager')->where('guard_name', 'web')->first()) {
+            $managerPermissionNames = [
                 'hrmsDashboard_list', 'hrmsDashboard_view',
                 'hrmsEmployee_list',
                 'hrmsAttendance_list', 'hrmsAttendance_approve', 'hrmsAttendance_export', 'hrmsAttendance_self',
@@ -56,16 +58,30 @@ class HrmsPermissionSeeder extends Seeder
                 'hrmsLeave_list', 'hrmsLeave_approve', 'hrmsLeave_applyOnBehalf', 'hrmsLeave_export', 'hrmsLeave_self',
                 'hrmsLeaveReport_list', 'hrmsLeaveReport_export',
                 'hrmsPayroll_selfPayslip',
-            ]);
+            ];
+            $managerPermissions = array_values(array_filter(
+                $permissionModels,
+                fn ($perm, $key) => in_array($key, $managerPermissionNames, true),
+                ARRAY_FILTER_USE_BOTH
+            ));
+            $manager->givePermissionTo($managerPermissions);
         }
 
-        if ($executive = Role::where('name', 'executive')->first()) {
-            $executive->givePermissionTo([
+        if ($executive = Role::where('name', 'executive')->where('guard_name', 'web')->first()) {
+            $executivePermissionNames = [
                 'hrmsAttendance_self',
                 'hrmsLeave_self',
                 'hrmsPayroll_selfPayslip',
                 'hrmsTax_self',
-            ]);
+            ];
+            $executivePermissions = array_values(array_filter(
+                $permissionModels,
+                fn ($perm, $key) => in_array($key, $executivePermissionNames, true),
+                ARRAY_FILTER_USE_BOTH
+            ));
+            $executive->givePermissionTo($executivePermissions);
         }
+
+        app()[PermissionRegistrar::class]->forgetCachedPermissions();
     }
 }
