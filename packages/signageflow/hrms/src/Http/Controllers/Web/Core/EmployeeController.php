@@ -8,6 +8,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -20,9 +21,14 @@ use SignageFlow\Hrms\Models\Department;
 use SignageFlow\Hrms\Models\Designation;
 use SignageFlow\Hrms\Models\Employee;
 use SignageFlow\Hrms\Models\ExtraClassification;
+use SignageFlow\Hrms\Models\PayGroup;
+use SignageFlow\Hrms\Models\SalaryComponent;
+use SignageFlow\Hrms\Models\SalaryStructure;
+use SignageFlow\Hrms\Models\SalaryStructureItem;
 use SignageFlow\Hrms\Models\Section;
 use SignageFlow\Hrms\Models\Shift;
 use SignageFlow\Hrms\Models\WorkLocation;
+use SignageFlow\Hrms\Services\SalaryFormulaService;
 use Spatie\QueryBuilder\AllowedFilter;
 use Spatie\QueryBuilder\AllowedSort;
 use Spatie\QueryBuilder\QueryBuilder;
@@ -38,7 +44,7 @@ class EmployeeController extends Controller
 
     public function __construct()
     {
-        $this->middleware('can:hrmsEmployee_list')->only(['index', 'validation']);
+        $this->middleware('can:hrmsEmployee_list')->only(['index', 'validation', 'avatar']);
         $this->middleware('can:hrmsEmployee_create')->only(['create', 'store']);
         $this->middleware('can:hrmsEmployee_edit')->only(['edit', 'update']);
         $this->middleware('can:hrmsEmployee_delete')->only(['destroy']);
@@ -147,31 +153,30 @@ class EmployeeController extends Controller
     {
         return Inertia::render('Hrms/Core/EmployeeForm', [
             'employee' => null,
+            'activeSalaryStructure' => null,
+            'avatarUrl' => null,
             'orgOptions' => $this->orgOptions(),
             'hostUsers' => $this->availableHostUsers(),
         ]);
     }
 
-    public function store(Request $request)
+    public function store(Request $request, SalaryFormulaService $formula)
     {
         $data = $this->validateEmployee($request);
-        $data['full_name'] = trim($data['first_name'].' '.($data['last_name'] ?? ''));
-        $data['qr_badge_token'] = Str::random(32);
+        $empData = $this->prepareEmployeeData($data, $request);
+        $empData['qr_badge_token'] = Str::random(32);
 
-        if ($request->filled('kiosk_pin')) {
-            $data['kiosk_pin_hash'] = Hash::make($request->input('kiosk_pin'));
-        }
-
-        $employee = DB::transaction(function () use ($data, $request) {
-            $emp = Employee::create($data);
+        $employee = DB::transaction(function () use ($empData, $request, $formula) {
+            $emp = Employee::create($empData);
             if ($request->filled('assigned_location_ids')) {
                 $emp->assignedWorkLocations()->sync($request->input('assigned_location_ids', []));
             }
+            $this->syncSalaryStructure($emp, $request, $formula);
 
             return $emp;
         });
 
-        if (class_exists(\ActivityLog::class)) {
+        if (class_exists(\ActivityLog::class) && Auth::check()) {
             \ActivityLog::add(['action' => 'added', 'module' => 'hrms_employee', 'data_key' => $employee->emp_code]);
         }
 
@@ -181,35 +186,48 @@ class EmployeeController extends Controller
     public function edit(Employee $employee)
     {
         $employee->load('assignedWorkLocations:id,name');
+        $disk = config('hrms.storage_disk', 'local');
+        $avatarUrl = $employee->avatar_path && Storage::disk($disk)->exists($employee->avatar_path)
+            ? route('hrms.employees.avatar', $employee->id)
+            : null;
 
         return Inertia::render('Hrms/Core/EmployeeForm', [
             'employee' => $employee,
+            'activeSalaryStructure' => $employee->activeSalaryStructure()->first(['id', 'pay_group_id', 'monthly_gross', 'basic_salary', 'monthly_ctc', 'effective_from']),
+            'avatarUrl' => $avatarUrl,
             'orgOptions' => $this->orgOptions(),
             'hostUsers' => $this->availableHostUsers($employee->user_id),
         ]);
     }
 
-    public function update(Request $request, Employee $employee)
+    public function update(Request $request, Employee $employee, SalaryFormulaService $formula)
     {
         $data = $this->validateEmployee($request, $employee->id);
-        $data['full_name'] = trim($data['first_name'].' '.($data['last_name'] ?? ''));
+        $empData = $this->prepareEmployeeData($data, $request, $employee);
 
-        if ($request->filled('kiosk_pin')) {
-            $data['kiosk_pin_hash'] = Hash::make($request->input('kiosk_pin'));
-        }
-
-        DB::transaction(function () use ($employee, $data, $request) {
-            $employee->update($data);
+        DB::transaction(function () use ($employee, $empData, $request, $formula) {
+            $employee->update($empData);
             if ($request->has('assigned_location_ids')) {
                 $employee->assignedWorkLocations()->sync($request->input('assigned_location_ids', []));
             }
+            $this->syncSalaryStructure($employee, $request, $formula);
         });
 
-        if (class_exists(\ActivityLog::class)) {
+        if (class_exists(\ActivityLog::class) && Auth::check()) {
             \ActivityLog::add(['action' => 'updated', 'module' => 'hrms_employee', 'data_key' => $employee->emp_code]);
         }
 
         return redirect()->route('hrms.employees.index')->with(['message' => 'Employee updated successfully.', 'msg_type' => 'success']);
+    }
+
+    public function avatar(Employee $employee)
+    {
+        $disk = config('hrms.storage_disk', 'local');
+        if (! $employee->avatar_path || ! Storage::disk($disk)->exists($employee->avatar_path)) {
+            abort(404);
+        }
+
+        return Storage::disk($disk)->response($employee->avatar_path);
     }
 
     public function destroy(Employee $employee)
@@ -217,7 +235,7 @@ class EmployeeController extends Controller
         $code = $employee->emp_code;
         $employee->delete();
 
-        if (class_exists(\ActivityLog::class)) {
+        if (class_exists(\ActivityLog::class) && Auth::check()) {
             \ActivityLog::add(['action' => 'deleted', 'module' => 'hrms_employee', 'data_key' => $code]);
         }
 
@@ -384,6 +402,7 @@ class EmployeeController extends Controller
             'shifts' => Shift::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
             'workLocations' => WorkLocation::where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']),
             'approvers' => Employee::active()->orderBy('full_name')->get(['id', 'emp_code', 'full_name']),
+            'payGroups' => PayGroup::where('is_active', true)->orderBy('name')->get(['id', 'name', 'pay_frequency']),
         ];
     }
 
@@ -429,6 +448,7 @@ class EmployeeController extends Controller
             'phone' => 'nullable|string|max:30',
             'emergency_contact' => 'nullable|string|max:60',
             'pan_number' => 'nullable|string|max:20',
+            'aadhaar_number' => ['nullable', 'digits:12'],
             'aadhaar_last4' => 'nullable|string|max:4',
             'uan_number' => 'nullable|string|max:30',
             'esic_number' => 'nullable|string|max:30',
@@ -441,6 +461,161 @@ class EmployeeController extends Controller
             'pt_enabled' => 'boolean',
             'lwf_enabled' => 'boolean',
             'tax_regime' => 'in:new,old',
+            // Extended DigiSME-style fields (all optional for zero disruption)
+            'avatar' => 'nullable|image|max:4096',
+            'short_name' => 'nullable|string|max:80',
+            'marital_status' => 'nullable|string|max:30',
+            'blood_group' => 'nullable|string|max:10',
+            'nationality' => 'nullable|string|max:60',
+            'biometric_id' => 'nullable|string|max:60',
+            'confirmation_date' => 'nullable|date',
+            'probation_months' => 'nullable|integer|min:0|max:60',
+            'resignation_date' => 'nullable|date',
+            'resignation_reason' => 'nullable|string|max:255',
+            'hours_per_day' => 'nullable|string|max:10',
+            'days_per_week' => 'nullable|numeric|min:1|max:7',
+            'rest_day' => 'nullable|string|max:20',
+            'ot_type' => 'nullable|string|max:40',
+            'ot_rates_json' => 'nullable|array',
+            'currency' => 'nullable|string|max:10',
+            'personal_phone' => 'nullable|string|max:30',
+            'payment_mode' => 'nullable|in:bank,cash',
+            'account_holder_name' => 'nullable|string|max:255',
+            'account_type' => 'nullable|in:savings,current',
+            'pan_linked_aadhaar' => 'boolean',
+            'present_address' => 'nullable|array',
+            'permanent_address' => 'nullable|array',
+            'family_details' => 'nullable|array',
+            'children_details' => 'nullable|array',
+            'education_details' => 'nullable|array',
+            'emergency_contact_person' => 'nullable|string|max:120',
+            'emergency_contact_relation' => 'nullable|string|max:60',
+            'emergency_contact_phone' => 'nullable|string|max:30',
+            'remarks' => 'nullable|string|max:2000',
+            // Optional Salary Structure assignment during onboarding
+            'salary_pay_group_id' => 'nullable|exists:hrms_pay_groups,id',
+            'salary_monthly_gross' => 'nullable|numeric|min:0',
+            'salary_basic_salary' => 'nullable|numeric|min:0',
+            'salary_monthly_ctc' => 'nullable|numeric|min:0',
+            'salary_effective_from' => 'nullable|date',
         ]);
+    }
+
+    protected function prepareEmployeeData(array $data, Request $request, ?Employee $existing = null): array
+    {
+        $data['full_name'] = trim($data['first_name'].' '.($data['last_name'] ?? ''));
+
+        if ($request->filled('kiosk_pin')) {
+            $data['kiosk_pin_hash'] = Hash::make($request->input('kiosk_pin'));
+        }
+
+        if ($request->hasFile('avatar')) {
+            $disk = config('hrms.storage_disk', 'local');
+            if ($existing?->avatar_path && Storage::disk($disk)->exists($existing->avatar_path)) {
+                Storage::disk($disk)->delete($existing->avatar_path);
+            }
+            $data['avatar_path'] = $request->file('avatar')->store('hrms/avatars', $disk);
+        }
+
+        if (empty($data['emergency_contact']) && (! empty($data['emergency_contact_person']) || ! empty($data['emergency_contact_phone']))) {
+            $data['emergency_contact'] = substr(trim(($data['emergency_contact_person'] ?? '').' '.($data['emergency_contact_phone'] ?? '')), 0, 60);
+        }
+
+        if (! empty($data['aadhaar_number'])) {
+            $digits = preg_replace('/\D/', '', (string) $data['aadhaar_number']);
+            $data['aadhaar_number'] = $digits;
+            if (strlen($digits) >= 4) {
+                $data['aadhaar_last4'] = substr($digits, -4);
+            }
+        }
+
+        unset(
+            $data['avatar'],
+            $data['kiosk_pin'],
+            $data['assigned_location_ids'],
+            $data['salary_pay_group_id'],
+            $data['salary_monthly_gross'],
+            $data['salary_basic_salary'],
+            $data['salary_monthly_ctc'],
+            $data['salary_effective_from']
+        );
+
+        return $data;
+    }
+
+    protected function syncSalaryStructure(Employee $employee, Request $request, SalaryFormulaService $formula): void
+    {
+        $payGroupId = $request->input('salary_pay_group_id');
+        $monthlyGross = (float) ($request->input('salary_monthly_gross') ?? 0);
+
+        if (! $payGroupId || $monthlyGross <= 0) {
+            return;
+        }
+
+        $basicSalary = (float) ($request->input('salary_basic_salary') ?? round($monthlyGross * 0.5, 2));
+        $monthlyCtc = (float) ($request->input('salary_monthly_ctc') ?? $monthlyGross);
+        $effectiveFrom = $request->input('salary_effective_from') ?: ($employee->date_of_joining?->format('Y-m-d') ?? now()->toDateString());
+
+        $current = $employee->activeSalaryStructure()->first();
+        if ($current
+            && (int) $current->pay_group_id === (int) $payGroupId
+            && (float) $current->monthly_gross === $monthlyGross
+            && (float) $current->basic_salary === $basicSalary
+            && (float) $current->monthly_ctc === $monthlyCtc) {
+            return;
+        }
+
+        SalaryStructure::where('employee_id', $employee->id)->where('is_active', true)->update(['is_active' => false]);
+
+        $structure = SalaryStructure::create([
+            'employee_id' => $employee->id,
+            'pay_group_id' => $payGroupId,
+            'effective_from' => $effectiveFrom,
+            'monthly_ctc' => $monthlyCtc,
+            'monthly_gross' => $monthlyGross,
+            'basic_salary' => $basicSalary,
+            'is_active' => true,
+        ]);
+
+        $vars = [
+            'BASIC' => $basicSalary,
+            'GROSS' => $monthlyGross,
+            'CTC' => $monthlyCtc,
+        ];
+
+        $components = SalaryComponent::where('is_active', true)->where('type', 'earning')->orderBy('sort_order')->get();
+        $allocated = 0.0;
+        $specComp = null;
+
+        foreach ($components as $comp) {
+            if ($comp->code === 'BASIC') {
+                $amt = $basicSalary;
+            } elseif ($comp->code === 'SPEC') {
+                $specComp = $comp;
+
+                continue;
+            } else {
+                $amt = match ($comp->calc_type) {
+                    'percent_of_basic' => round($basicSalary * ((float) $comp->formula_or_value / 100), 2),
+                    'percent_of_gross' => round($monthlyGross * ((float) $comp->formula_or_value / 100), 2),
+                    'formula' => $formula->evaluate($comp->formula_or_value, $vars),
+                    default => (float) $comp->formula_or_value,
+                };
+            }
+            $allocated += $amt;
+            SalaryStructureItem::create([
+                'salary_structure_id' => $structure->id,
+                'salary_component_id' => $comp->id,
+                'amount' => $amt,
+            ]);
+        }
+
+        if ($specComp) {
+            SalaryStructureItem::create([
+                'salary_structure_id' => $structure->id,
+                'salary_component_id' => $specComp->id,
+                'amount' => max(0, round($monthlyGross - $allocated, 2)),
+            ]);
+        }
     }
 }

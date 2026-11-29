@@ -34,6 +34,7 @@ Route::get('employees/import', [EmployeeController::class, 'importView'])->name(
 Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');
 Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
 Route::post('employees/bulk-update', [EmployeeController::class, 'bulkUpdate'])->name('employees.bulkUpdate');
+Route::get('employees/{employee}/avatar', [EmployeeController::class, 'avatar'])->name('employees.avatar');
 Route::resource('employees', EmployeeController::class)->except(['show']);
 
 // HRMS Administration

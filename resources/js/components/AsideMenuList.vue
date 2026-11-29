@@ -6,6 +6,10 @@ import { can } from '@/utils/permissions';
 const props = defineProps({
   isDropdownList: Boolean,
   isAsideXlExpanded: Boolean,
+  level: {
+    type: Number,
+    default: 0,
+  },
   menu: {
     type: Array,
     required: true,
@@ -39,6 +43,6 @@ const dropdownActive = (event, item) => {
 <template>
   <ul>
     <AsideMenuItem v-for="(item, index) in filteredMenu" :key="index" :item="item" :is-dropdown-list="isDropdownList"
-      :is-aside-xl-expanded="isAsideXlExpanded" @menu-click="menuClick" @dropdown-active="dropdownActive" />
+      :level="level" :is-aside-xl-expanded="isAsideXlExpanded" @menu-click="menuClick" @dropdown-active="dropdownActive" />
   </ul>
 </template>

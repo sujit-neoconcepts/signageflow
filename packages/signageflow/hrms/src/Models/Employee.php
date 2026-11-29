@@ -18,13 +18,23 @@ class Employee extends Model
     protected $casts = [
         'dob' => 'date',
         'date_of_joining' => 'date',
+        'confirmation_date' => 'date',
         'date_of_exit' => 'date',
+        'resignation_date' => 'date',
         'selfie_required' => 'boolean',
         'mobile_attendance_enabled' => 'boolean',
         'epf_enabled' => 'boolean',
         'esic_enabled' => 'boolean',
         'pt_enabled' => 'boolean',
         'lwf_enabled' => 'boolean',
+        'pan_linked_aadhaar' => 'boolean',
+        'days_per_week' => 'float',
+        'ot_rates_json' => 'array',
+        'present_address' => 'array',
+        'permanent_address' => 'array',
+        'family_details' => 'array',
+        'children_details' => 'array',
+        'education_details' => 'array',
     ];
 
     public function user()
@@ -92,6 +102,16 @@ class Employee extends Model
         return $this->belongsToMany(WorkLocation::class, 'hrms_employee_work_locations', 'employee_id', 'work_location_id')
             ->withPivot('is_primary')
             ->withTimestamps();
+    }
+
+    public function salaryStructures()
+    {
+        return $this->hasMany(SalaryStructure::class, 'employee_id');
+    }
+
+    public function activeSalaryStructure()
+    {
+        return $this->hasOne(SalaryStructure::class, 'employee_id')->where('is_active', true)->latest('id');
     }
 
     public function scopeActive($query)
