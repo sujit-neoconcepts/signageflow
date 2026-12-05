@@ -9,7 +9,7 @@ const msgType = computed(() => page.props.flash?.msg_type ?? "info");
 </script>
 
 <template>
-    <NotificationBar v-if="message" :color="msgType" class="mb-4">
+    <NotificationBar v-if="message" :color="msgType" class="mb-4" @closed="page.props.flash.message = ''">
         {{ message }}
     </NotificationBar>
 </template>

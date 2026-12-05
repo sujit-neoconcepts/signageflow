@@ -129,4 +129,33 @@ class EmployeeOnboardingTest extends HrmsTestCase
         $this->assertEquals(20000.0, $structure->basic_salary);
         $this->assertCount(2, $structure->items);
     }
+
+    public function test_employee_update_redirects_back_to_edit_page(): void
+    {
+        $emp = Employee::create([
+            'emp_code' => 'EMP-UPD-01',
+            'first_name' => 'Asha',
+            'full_name' => 'Asha',
+            'date_of_joining' => '2026-11-01',
+            'employment_status' => 'active',
+            'employment_type' => 'permanent',
+            'geofence_mode' => 'inherit',
+        ]);
+
+        $controller = new EmployeeController;
+        $request = Request::create("/admin/hrms/employees/{$emp->id}", 'PUT', [
+            'emp_code' => 'EMP-UPD-01',
+            'first_name' => 'Asha',
+            'last_name' => 'Rao',
+            'date_of_joining' => '2026-11-01',
+            'employment_status' => 'active',
+            'employment_type' => 'permanent',
+            'geofence_mode' => 'inherit',
+        ]);
+
+        $response = $controller->update($request, $emp, new SalaryFormulaService);
+        $this->assertEquals(302, $response->getStatusCode());
+        $this->assertEquals(route('hrms.employees.edit', $emp->id), $response->headers->get('Location'));
+        $this->assertEquals('Asha Rao', $emp->fresh()->full_name);
+    }
 }

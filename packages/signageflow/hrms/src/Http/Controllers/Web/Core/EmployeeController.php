@@ -217,7 +217,7 @@ class EmployeeController extends Controller
             \ActivityLog::add(['action' => 'updated', 'module' => 'hrms_employee', 'data_key' => $employee->emp_code]);
         }
 
-        return redirect()->route('hrms.employees.index')->with(['message' => 'Employee updated successfully.', 'msg_type' => 'success']);
+        return redirect()->route('hrms.employees.edit', $employee->id)->with(['message' => 'Employee updated successfully.', 'msg_type' => 'success']);
     }
 
     public function avatar(Employee $employee)

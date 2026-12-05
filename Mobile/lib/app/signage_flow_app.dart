@@ -57,6 +57,14 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
   }
 
   Future<void> _boot() async {
+    if (apiBaseUrl.isEmpty) {
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const MissingConfigScreen()),
+      );
+      return;
+    }
+
     String? token;
     try {
       token = await appStorage
@@ -69,18 +77,27 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       } catch (_) {}
     }
 
+    ApiClient? verifiedClient;
+    if (token != null && token.trim().isNotEmpty) {
+      final candidate = ApiClient(apiBaseUrl, token.trim());
+      try {
+        await candidate.getJson('/me').timeout(const Duration(seconds: 5));
+        verifiedClient = candidate;
+      } on UnauthorizedException {
+        try {
+          await appStorage.delete(key: 'token');
+        } catch (_) {}
+      } catch (error) {
+        debugPrint('Startup auth check failed: $error');
+      }
+    }
+
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) {
-          if (apiBaseUrl.isEmpty) {
-            return const MissingConfigScreen();
-          }
-
-          return token == null
-              ? const LoginScreen()
-              : TaskHome(api: ApiClient(apiBaseUrl, token));
-        },
+        builder: (_) => verifiedClient == null
+            ? const LoginScreen()
+            : TaskHome(api: verifiedClient),
       ),
     );
   }

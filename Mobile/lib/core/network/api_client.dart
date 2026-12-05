@@ -7,6 +7,15 @@ import 'package:path_provider/path_provider.dart';
 
 import '../app_config.dart';
 
+class UnauthorizedException implements Exception {
+  UnauthorizedException([this.message = 'Unauthenticated.']);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class ApiClient {
   ApiClient(this.baseUrl, this.token);
 
@@ -156,6 +165,9 @@ class ApiClient {
         json['message'] ??
         (json['errors'] as Map?)?.values.firstOrNull?.first ??
         'Request failed';
+    if (response.statusCode == 401) {
+      throw UnauthorizedException(message.toString());
+    }
     throw Exception(message);
   }
 

@@ -15,6 +15,7 @@ Route::prefix('mobile')->name('mobile.')->group(function () {
     Route::post('login', [MobileAuthController::class, 'login'])->middleware('throttle:10,1');
 
     Route::middleware('auth:sanctum')->group(function () {
+        Route::get('me', [MobileAuthController::class, 'me'])->name('me');
         Route::post('logout', [MobileAuthController::class, 'logout']);
         Route::get('tasks/meta', [MobileTaskController::class, 'meta'])->name('tasks.meta');
         Route::get('tasks', [MobileTaskController::class, 'index'])->name('tasks.index');

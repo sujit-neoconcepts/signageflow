@@ -22,6 +22,7 @@ import BaseIcon from "@/components/BaseIcon.vue";
 import FormField from "@/components/FormField.vue";
 import FormControl from "@/components/FormControl.vue";
 import FormCheckRadio from "@/components/FormCheckRadio.vue";
+import FlashBanner from "@hrms/Components/FlashBanner.vue";
 import Multiselect from "vue-multiselect";
 import "vue-multiselect/dist/vue-multiselect.css";
 
@@ -339,6 +340,8 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                     <BaseButton label="Back to Employees" color="white" small rounded-full />
                 </Link>
             </SectionTitleLineWithButton>
+
+            <FlashBanner />
 
             <div v-if="hasErrors" class="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300">
                 Please fix the highlighted validation errors:

@@ -37,19 +37,34 @@ class AuthController extends Controller
 
         return response()->json([
             'token' => $token,
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'permissions' => [
-                    'expense_back_date_entry' => $user->can('expense_back_date_entry'),
-                    'hrms_enabled' => $hasHrmsEmployee || $user->can('hrmsAttendance_self') || $user->can('hrmsLeave_self'),
-                    'hrms_attendance' => $hasHrmsEmployee || $user->can('hrmsAttendance_self'),
-                    'hrms_leave' => $hasHrmsEmployee || $user->can('hrmsLeave_self'),
-                    'hrms_payslips' => $hasHrmsEmployee || $user->can('hrmsPayroll_selfPayslip'),
-                ],
-            ],
+            'user' => $this->formatUser($user),
         ]);
+    }
+
+    public function me(Request $request)
+    {
+        return response()->json([
+            'user' => $this->formatUser($request->user()),
+        ]);
+    }
+
+    protected function formatUser(User $user): array
+    {
+        $hasHrmsEmployee = class_exists(\SignageFlow\Hrms\Models\Employee::class)
+            && \SignageFlow\Hrms\Models\Employee::active()->where('user_id', $user->id)->exists();
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'permissions' => [
+                'expense_back_date_entry' => $user->can('expense_back_date_entry'),
+                'hrms_enabled' => $hasHrmsEmployee || $user->can('hrmsAttendance_self') || $user->can('hrmsLeave_self'),
+                'hrms_attendance' => $hasHrmsEmployee || $user->can('hrmsAttendance_self'),
+                'hrms_leave' => $hasHrmsEmployee || $user->can('hrmsLeave_self'),
+                'hrms_payslips' => $hasHrmsEmployee || $user->can('hrmsPayroll_selfPayslip'),
+            ],
+        ];
     }
 
     public function logout(Request $request)
