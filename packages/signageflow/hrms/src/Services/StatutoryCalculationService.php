@@ -4,6 +4,7 @@ namespace SignageFlow\Hrms\Services;
 
 use SignageFlow\Hrms\Models\Employee;
 use SignageFlow\Hrms\Models\StatutoryConfig;
+use SignageFlow\Hrms\Support\IndianStates;
 
 class StatutoryCalculationService
 {
@@ -46,7 +47,7 @@ class StatutoryCalculationService
 
         $ptAmount = 0.0;
         if ($employee->pt_enabled && $ptWages > 0) {
-            $state = strtoupper($employee->pt_state_code ?: 'MH');
+            $state = strtoupper($employee->pt_state_code ?: IndianStates::gstCodeToPtCode($employee->company?->state_code) ?: 'MH');
             $slabs = $config->pt_state_slabs[$state] ?? [];
             foreach ($slabs as $slab) {
                 if ($ptWages >= ($slab['min'] ?? 0) && $ptWages <= ($slab['max'] ?? 9999999)) {
@@ -60,7 +61,7 @@ class StatutoryCalculationService
 
         $lwfAmount = 0.0;
         if ($employee->lwf_enabled) {
-            $state = strtoupper($employee->pt_state_code ?: 'MH');
+            $state = strtoupper($employee->pt_state_code ?: IndianStates::gstCodeToPtCode($employee->company?->state_code) ?: 'MH');
             $rule = $config->lwf_rules[$state] ?? null;
             if ($rule && in_array($periodMonth, $rule['months'] ?? [], true)) {
                 $lwfAmount = (float) ($rule['employee'] ?? 0);

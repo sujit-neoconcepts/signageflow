@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use ProtoneMedia\LaravelQueryBuilderInertiaJs\InertiaTable;
+use SignageFlow\Hrms\Models\BankAccount;
 use SignageFlow\Hrms\Models\BankTemplate;
+use SignageFlow\Hrms\Models\Company;
 use SignageFlow\Hrms\Models\Employee;
 use SignageFlow\Hrms\Models\PayGroup;
 use SignageFlow\Hrms\Models\SalaryComponent;
@@ -40,6 +42,7 @@ class PayrollSetupController extends Controller
 
         [$records, $tableBuilder] = match ($tab) {
             'pay_groups' => $this->queryPayGroups($perPage),
+            'bank_accounts' => $this->queryBankAccounts($perPage),
             'statutory' => $this->queryStatutory($perPage),
             'structures' => $this->queryStructures($perPage),
             'revisions' => $this->queryRevisions($perPage),
@@ -50,8 +53,10 @@ class PayrollSetupController extends Controller
             'tab' => $tab,
             'records' => $records,
             'users' => $userClass::orderBy('name')->get(['id', 'name']),
-            'payGroups' => PayGroup::where('is_active', true)->orderBy('name')->get(['id', 'name', 'pay_frequency']),
+            'companies' => Company::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name', 'is_employer']),
+            'payGroups' => PayGroup::where('is_active', true)->orderBy('name')->get(['id', 'name', 'pay_frequency', 'company_id']),
             'bankTemplates' => BankTemplate::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'bankAccounts' => BankAccount::where('is_active', true)->orderBy('account_name')->get(['id', 'code', 'account_name', 'bank_name', 'account_number', 'ifsc_code']),
             'employees' => Employee::active()->orderBy('full_name')->get(['id', 'emp_code', 'full_name']),
             'components' => SalaryComponent::where('is_active', true)->orderBy('sort_order')->get(),
             'resourceNeo' => [
@@ -95,9 +100,11 @@ class PayrollSetupController extends Controller
         });
 
         $query = PayGroup::query()
+            ->leftJoin('hrms_companies as co', 'hrms_pay_groups.company_id', '=', 'co.id')
+            ->leftJoin('hrms_bank_accounts as ba', 'hrms_pay_groups.bank_account_id', '=', 'ba.id')
             ->leftJoin('users as u1', 'hrms_pay_groups.l1_approver_user_id', '=', 'u1.id')
             ->leftJoin('users as u2', 'hrms_pay_groups.l2_approver_user_id', '=', 'u2.id')
-            ->select(['hrms_pay_groups.*', 'u1.name as l1_name', 'u2.name as l2_name']);
+            ->select(['hrms_pay_groups.*', 'co.name as company_name', 'ba.account_name as bank_account_name', 'u1.name as l1_name', 'u2.name as l2_name']);
 
         $records = QueryBuilder::for($query)
             ->defaultSort('hrms_pay_groups.name')
@@ -110,11 +117,46 @@ class PayrollSetupController extends Controller
             $table->withGlobalSearch()
                 ->column('code', 'Code', searchable: true, sortable: true)
                 ->column('name', 'Pay Group', searchable: true, sortable: true)
+                ->column('company_name', 'Company', searchable: false, sortable: false)
                 ->column('pay_frequency', 'Frequency', searchable: false, sortable: true)
+                ->column('bank_account_name', 'Bank Account', searchable: false, sortable: false)
                 ->column('l1_name', 'L1 Approver', searchable: false, sortable: false)
                 ->column('l2_name', 'L2 Approver', searchable: false, sortable: false)
                 ->column(label: 'Actions')
                 ->perPageOptions([10, 15, 30, 50, 100]);
+        }];
+    }
+
+    protected function queryBankAccounts(int $perPage): array
+    {
+        $global = AllowedFilter::callback('global', function ($query, $value) {
+            $query->where(fn ($q) => Collection::wrap($value)->each(fn ($v) => $q->orWhere('hrms_bank_accounts.code', 'LIKE', "%{$v}%")
+                ->orWhere('hrms_bank_accounts.account_name', 'LIKE', "%{$v}%")
+                ->orWhere('hrms_bank_accounts.bank_name', 'LIKE', "%{$v}%")));
+        });
+
+        $query = BankAccount::query()
+            ->leftJoin('hrms_bank_templates as bt', 'hrms_bank_accounts.default_bank_template_id', '=', 'bt.id')
+            ->select(['hrms_bank_accounts.*', 'bt.name as bank_template_name']);
+
+        $records = QueryBuilder::for($query)
+            ->defaultSort('hrms_bank_accounts.account_name')
+            ->allowedSorts(['code', 'account_name', 'bank_name', 'is_active'])
+            ->allowedFilters([$global])
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return [$records, function (InertiaTable $table) {
+            $table->withGlobalSearch()
+                ->column('code', 'Code', searchable: true, sortable: true)
+                ->column('account_name', 'Account Label', searchable: true, sortable: true)
+                ->column('bank_name', 'Bank Name', searchable: true, sortable: true)
+                ->column('account_number', 'Account No.', searchable: false, sortable: false)
+                ->column('ifsc_code', 'IFSC', searchable: false, sortable: false)
+                ->column('bank_template_name', 'Export Format', searchable: false, sortable: false)
+                ->column('is_active', 'Status', searchable: false, sortable: true)
+                ->column(label: 'Actions')
+                ->perPageOptions([10, 15, 30, 50]);
         }];
     }
 
@@ -244,12 +286,14 @@ class PayrollSetupController extends Controller
     public function storePayGroup(Request $request)
     {
         $data = $request->validate([
+            'company_id' => 'nullable|exists:hrms_companies,id',
             'code' => 'required|string|max:30|unique:hrms_pay_groups,code',
             'name' => 'required|string|max:255',
             'pay_frequency' => 'required|in:monthly,weekly',
             'l1_approver_user_id' => 'nullable|exists:users,id',
             'l2_approver_user_id' => 'nullable|exists:users,id',
             'default_bank_template_id' => 'nullable|exists:hrms_bank_templates,id',
+            'bank_account_id' => 'nullable|exists:hrms_bank_accounts,id',
         ]);
         PayGroup::create($data);
 
@@ -259,12 +303,14 @@ class PayrollSetupController extends Controller
     public function updatePayGroup(Request $request, PayGroup $payGroup)
     {
         $data = $request->validate([
+            'company_id' => 'nullable|exists:hrms_companies,id',
             'code' => 'required|string|max:30|unique:hrms_pay_groups,code,'.$payGroup->id,
             'name' => 'required|string|max:255',
             'pay_frequency' => 'required|in:monthly,weekly',
             'l1_approver_user_id' => 'nullable|exists:users,id',
             'l2_approver_user_id' => 'nullable|exists:users,id',
             'default_bank_template_id' => 'nullable|exists:hrms_bank_templates,id',
+            'bank_account_id' => 'nullable|exists:hrms_bank_accounts,id',
         ]);
         $payGroup->update($data);
 
@@ -276,6 +322,57 @@ class PayrollSetupController extends Controller
         $payGroup->delete();
 
         return back()->with(['message' => 'Pay Group deleted.', 'msg_type' => 'success']);
+    }
+
+    public function storeBankAccount(Request $request)
+    {
+        $request->merge([
+            'code' => strtoupper(trim((string) $request->input('code'))),
+            'ifsc_code' => strtoupper(trim((string) $request->input('ifsc_code'))),
+        ]);
+        $data = $request->validate([
+            'code' => 'required|string|max:30|unique:hrms_bank_accounts,code',
+            'account_name' => 'required|string|max:255',
+            'bank_name' => 'required|string|max:255',
+            'account_number' => 'required|string|max:40',
+            'ifsc_code' => 'required|string|max:20',
+            'branch_name' => 'nullable|string|max:120',
+            'default_bank_template_id' => 'nullable|exists:hrms_bank_templates,id',
+            'tally_ledger_name' => 'nullable|string|max:120',
+            'is_active' => 'boolean',
+        ]);
+        BankAccount::create($data);
+
+        return back()->with(['message' => 'Company bank account added.', 'msg_type' => 'success']);
+    }
+
+    public function updateBankAccount(Request $request, BankAccount $bankAccount)
+    {
+        $request->merge([
+            'code' => strtoupper(trim((string) $request->input('code'))),
+            'ifsc_code' => strtoupper(trim((string) $request->input('ifsc_code'))),
+        ]);
+        $data = $request->validate([
+            'code' => 'required|string|max:30|unique:hrms_bank_accounts,code,'.$bankAccount->id,
+            'account_name' => 'required|string|max:255',
+            'bank_name' => 'required|string|max:255',
+            'account_number' => 'required|string|max:40',
+            'ifsc_code' => 'required|string|max:20',
+            'branch_name' => 'nullable|string|max:120',
+            'default_bank_template_id' => 'nullable|exists:hrms_bank_templates,id',
+            'tally_ledger_name' => 'nullable|string|max:120',
+            'is_active' => 'boolean',
+        ]);
+        $bankAccount->update($data);
+
+        return back()->with(['message' => 'Company bank account updated.', 'msg_type' => 'success']);
+    }
+
+    public function destroyBankAccount(BankAccount $bankAccount)
+    {
+        $bankAccount->delete();
+
+        return back()->with(['message' => 'Company bank account deleted.', 'msg_type' => 'success']);
     }
 
     public function saveStatutory(Request $request)

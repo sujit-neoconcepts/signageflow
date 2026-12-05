@@ -3,6 +3,7 @@
 namespace SignageFlow\Hrms\Tests\Unit;
 
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use SignageFlow\Hrms\Models\Claim;
 use SignageFlow\Hrms\Models\Company;
 use SignageFlow\Hrms\Models\Department;
@@ -160,7 +161,16 @@ class PayrollServicesTest extends HrmsTestCase
             'is_active' => true,
         ]);
 
-        $company = Company::create(['code' => 'TEST_P2', 'name' => 'Test Corp', 'is_active' => true]);
+        $company = Company::create([
+            'code' => 'TEST_P2',
+            'name' => 'Test Corp',
+            'legal_name' => 'Test Corp Pvt Ltd',
+            'pan' => 'ABCDE1234F',
+            'tan' => 'MUMT12345A',
+            'authorised_signatory_name' => 'Vikram Mehta',
+            'signatory_designation' => 'Director',
+            'is_active' => true,
+        ]);
         $dept = Department::create(['code' => 'ENG_P2', 'name' => 'Engineering', 'is_active' => true]);
 
         $emp = Employee::create([
@@ -184,6 +194,7 @@ class PayrollServicesTest extends HrmsTestCase
         ]);
 
         $payGroup = PayGroup::create([
+            'company_id' => $company->id,
             'code' => 'M-STD',
             'name' => 'Monthly Standard',
             'pay_frequency' => 'monthly',
@@ -324,5 +335,41 @@ class PayrollServicesTest extends HrmsTestCase
         $bankFile = $bankService->buildSpreadsheet($payRun);
         $this->assertNotNull($bankFile['writer']);
         $this->assertEquals('xlsx', $bankFile['extension']);
+    }
+
+    public function test_payrun_refuses_to_start_until_company_has_pan_tan_and_signatory(): void
+    {
+        $incompleteCompany = Company::create([
+            'code' => 'INC_CO',
+            'name' => 'Incomplete Industries',
+            'legal_name' => 'Incomplete Industries Pvt Ltd',
+            'is_employer' => true,
+            'is_active' => true,
+        ]);
+
+        $pg = PayGroup::create([
+            'company_id' => $incompleteCompany->id,
+            'code' => 'PG-INC',
+            'name' => 'Incomplete Group',
+            'pay_frequency' => 'monthly',
+            'is_active' => true,
+        ]);
+
+        $processor = new PayRunProcessingService(new StatutoryCalculationService, new HrmsNotificationService);
+
+        try {
+            $processor->createAndInitialize([
+                'pay_group_id' => $pg->id,
+                'period_start' => '2026-12-01',
+                'period_end' => '2026-12-31',
+            ]);
+            $this->fail('Expected ValidationException when PAN, TAN, and Authorised Signatory are missing');
+        } catch (ValidationException $e) {
+            $msg = implode(' ', $e->errors()['pay_group_id'] ?? []);
+            $this->assertStringContainsString('Incomplete Industries', $msg);
+            $this->assertStringContainsString('PAN', $msg);
+            $this->assertStringContainsString('TAN', $msg);
+            $this->assertStringContainsString('Authorised signatory', $msg);
+        }
     }
 }

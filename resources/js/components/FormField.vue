@@ -15,6 +15,10 @@ defineProps({
         type: String,
         default: null,
     },
+    required: {
+        type: Boolean,
+        default: false,
+    },
     error: {
         type: String,
         default: null,
@@ -64,8 +68,7 @@ const wrapperClass = computed(() => {
 <template>
     <div class="mb-6 last:mb-0">
         <label v-if="label" :for="labelFor" class="block font-bold mb-2"
-            >{{ label
-            }}<span v-if="addAndRefresh" class="float-right mr-1"
+            >{{ label }}<span v-if="required" class="text-red-500 ml-0.5">*</span><span v-if="addAndRefresh" class="float-right mr-1"
                 ><IconRounded
                     :icon="mdiPlusCircle"
                     color="light"

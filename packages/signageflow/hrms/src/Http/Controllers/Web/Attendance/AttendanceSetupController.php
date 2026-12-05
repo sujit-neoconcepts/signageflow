@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 use Inertia\Inertia;
 use ProtoneMedia\LaravelQueryBuilderInertiaJs\InertiaTable;
 use SignageFlow\Hrms\Models\AttendanceAllowance;
+use SignageFlow\Hrms\Models\Company;
 use SignageFlow\Hrms\Models\Employee;
 use SignageFlow\Hrms\Models\EmployeeShift;
 use SignageFlow\Hrms\Models\KioskDevice;
@@ -46,6 +47,7 @@ class AttendanceSetupController extends Controller
         return Inertia::render('Hrms/Attendance/Setup', [
             'tab' => $tab,
             'records' => $records,
+            'companies' => Company::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name', 'is_employer']),
             'hostLocations' => class_exists($hostLocationClass) ? $hostLocationClass::orderBy('name')->get(['id', 'name']) : [],
             'workLocations' => WorkLocation::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'shifts' => Shift::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
@@ -96,7 +98,8 @@ class AttendanceSetupController extends Controller
 
         $query = WorkLocation::query()
             ->leftJoin('locations', 'hrms_work_locations.host_location_id', '=', 'locations.id')
-            ->select(['hrms_work_locations.*', 'locations.name as host_location_name']);
+            ->leftJoin('hrms_companies', 'hrms_work_locations.company_id', '=', 'hrms_companies.id')
+            ->select(['hrms_work_locations.*', 'locations.name as host_location_name', 'hrms_companies.name as company_name']);
 
         $records = QueryBuilder::for($query)
             ->defaultSort('hrms_work_locations.name')
@@ -109,6 +112,7 @@ class AttendanceSetupController extends Controller
             $table->withGlobalSearch()
                 ->column('code', 'Code', searchable: true, sortable: true)
                 ->column('name', 'Location Name', searchable: true, sortable: true)
+                ->column('company_name', 'Company', searchable: false, sortable: false)
                 ->column('latitude', 'GPS Coordinates', searchable: false, sortable: false)
                 ->column('radius_meters', 'Radius (m)', searchable: false, sortable: true)
                 ->column('geofence_mode', 'Geofence Mode', searchable: false, sortable: true)
@@ -271,6 +275,7 @@ class AttendanceSetupController extends Controller
     public function storeWorkLocation(Request $request)
     {
         $data = $request->validate([
+            'company_id' => 'nullable|integer|exists:hrms_companies,id',
             'code' => 'required|string|max:30|unique:hrms_work_locations,code',
             'name' => 'required|string|max:255',
             'host_location_id' => 'nullable|integer|exists:locations,id',
@@ -291,6 +296,7 @@ class AttendanceSetupController extends Controller
     public function updateWorkLocation(Request $request, WorkLocation $workLocation)
     {
         $data = $request->validate([
+            'company_id' => 'nullable|integer|exists:hrms_companies,id',
             'code' => 'required|string|max:30|unique:hrms_work_locations,code,'.$workLocation->id,
             'name' => 'required|string|max:255',
             'host_location_id' => 'nullable|integer|exists:locations,id',

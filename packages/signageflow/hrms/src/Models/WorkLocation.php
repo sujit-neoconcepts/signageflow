@@ -18,6 +18,11 @@ class WorkLocation extends Model
         'is_active' => 'boolean',
     ];
 
+    public function company()
+    {
+        return $this->belongsTo(Company::class, 'company_id');
+    }
+
     public function hostLocation()
     {
         return $this->belongsTo(config('hrms.models.location'), 'host_location_id');

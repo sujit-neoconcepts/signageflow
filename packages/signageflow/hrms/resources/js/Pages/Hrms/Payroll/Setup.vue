@@ -27,8 +27,10 @@ const props = defineProps({
     tab: String,
     records: Object,
     users: Array,
+    companies: Array,
     payGroups: Array,
     bankTemplates: Array,
+    bankAccounts: Array,
     employees: Array,
     components: Array,
     resourceNeo: Object,
@@ -40,6 +42,7 @@ const msgType = computed(() => usePage().props.flash.msg_type ?? "info");
 const tabs = [
     { key: "components", label: "Salary Components", singular: "Component" },
     { key: "pay_groups", label: "Pay Groups", singular: "Pay Group" },
+    { key: "bank_accounts", label: "Bank Accounts", singular: "Bank Account" },
     { key: "statutory", label: "Statutory Rules", singular: "Statutory Rule" },
     { key: "structures", label: "Salary Structures", singular: "Structure" },
     { key: "revisions", label: "Salary Revisions", singular: "Revision" },
@@ -68,6 +71,32 @@ const freqOpts = [
 ];
 
 const unwrap = (val) => (val && typeof val === "object" ? val.id : val) || null;
+const findOpt = (opts, id) => opts.find((o) => o.id === id) || opts[0];
+
+const companyOpts = computed(() => [
+    { id: "", label: "-- Shared / All Companies --" },
+    ...(props.companies || []).map((c) => ({ id: c.id, label: c.name })),
+]);
+const userOpts = computed(() => [
+    { id: "", label: "-- None --" },
+    ...(props.users || []).map((u) => ({ id: u.id, label: u.name })),
+]);
+const bankTemplateOpts = computed(() => [
+    { id: "", label: "-- Standard NEFT --" },
+    ...(props.bankTemplates || []).map((t) => ({ id: t.id, label: t.name })),
+]);
+const bankAccountOpts = computed(() => [
+    { id: "", label: "-- Use Company Default --" },
+    ...(props.bankAccounts || []).map((b) => ({ id: b.id, label: `${b.account_name} (${b.bank_name})` })),
+]);
+const empOpts = computed(() => [
+    { id: "", label: "-- Select Employee --" },
+    ...(props.employees || []).map((e) => ({ id: e.id, label: `${e.emp_code} - ${e.full_name}` })),
+]);
+const payGroupOpts = computed(() => [
+    { id: "", label: "-- Select Pay Group --" },
+    ...(props.payGroups || []).map((p) => ({ id: p.id, label: p.name })),
+]);
 
 const compForm = useForm({
     code: "", name: "", type: compTypes[0], calc_type: calcTypes[0],
@@ -75,8 +104,24 @@ const compForm = useForm({
 });
 
 const payGroupForm = useForm({
+    company_id: findOpt(companyOpts.value, ""),
     code: "", name: "", pay_frequency: freqOpts[0],
-    l1_approver_user_id: null, l2_approver_user_id: null, default_bank_template_id: null,
+    l1_approver_user_id: findOpt(userOpts.value, ""),
+    l2_approver_user_id: findOpt(userOpts.value, ""),
+    default_bank_template_id: findOpt(bankTemplateOpts.value, ""),
+    bank_account_id: findOpt(bankAccountOpts.value, ""),
+});
+
+const bankAccountForm = useForm({
+    code: "",
+    account_name: "",
+    bank_name: "",
+    account_number: "",
+    ifsc_code: "",
+    branch_name: "",
+    default_bank_template_id: findOpt(bankTemplateOpts.value, ""),
+    tally_ledger_name: "",
+    is_active: true,
 });
 
 const statForm = useForm({
@@ -98,7 +143,7 @@ const revForm = useForm({
 const importForm = useForm({ file: null });
 
 const switchTab = (tabKey) => {
-    router.get(route("hrms.payroll.setup"), { tab: tabKey }, { preserveState: true, replace: true });
+    router.get(route("hrms.payroll.setup"), { tab: tabKey }, { preserveState: false, replace: true });
 };
 
 const openCreateModal = () => {
@@ -109,14 +154,26 @@ const openCreateModal = () => {
         compForm.calc_type = calcTypes[0];
     } else if (props.tab === "pay_groups") {
         payGroupForm.reset();
+        payGroupForm.company_id = findOpt(companyOpts.value, "");
         payGroupForm.pay_frequency = freqOpts[0];
+        payGroupForm.l1_approver_user_id = findOpt(userOpts.value, "");
+        payGroupForm.l2_approver_user_id = findOpt(userOpts.value, "");
+        payGroupForm.default_bank_template_id = findOpt(bankTemplateOpts.value, "");
+        payGroupForm.bank_account_id = findOpt(bankAccountOpts.value, "");
+    } else if (props.tab === "bank_accounts") {
+        bankAccountForm.reset();
+        bankAccountForm.clearErrors();
+        bankAccountForm.default_bank_template_id = findOpt(bankTemplateOpts.value, "");
+        bankAccountForm.is_active = true;
     } else if (props.tab === "statutory") {
         statForm.reset();
     } else if (props.tab === "structures") {
         structForm.reset();
-        structForm.pay_group_id = props.payGroups?.[0]?.id ?? null;
+        structForm.employee_id = findOpt(empOpts.value, "");
+        structForm.pay_group_id = findOpt(payGroupOpts.value, props.payGroups?.[0]?.id ?? "");
     } else if (props.tab === "revisions") {
         revForm.reset();
+        revForm.employee_id = findOpt(empOpts.value, "");
     }
     isFormModalActive.value = true;
 };
@@ -134,12 +191,25 @@ const openEditModal = (row) => {
         compForm.is_pt_wage = Boolean(row.is_pt_wage);
         compForm.sort_order = row.sort_order;
     } else if (props.tab === "pay_groups") {
+        payGroupForm.company_id = findOpt(companyOpts.value, row.company_id ?? "");
         payGroupForm.code = row.code;
         payGroupForm.name = row.name;
         payGroupForm.pay_frequency = freqOpts.find((f) => f.id === row.pay_frequency) ?? freqOpts[0];
-        payGroupForm.l1_approver_user_id = row.l1_approver_user_id;
-        payGroupForm.l2_approver_user_id = row.l2_approver_user_id;
-        payGroupForm.default_bank_template_id = row.default_bank_template_id;
+        payGroupForm.l1_approver_user_id = findOpt(userOpts.value, row.l1_approver_user_id ?? "");
+        payGroupForm.l2_approver_user_id = findOpt(userOpts.value, row.l2_approver_user_id ?? "");
+        payGroupForm.default_bank_template_id = findOpt(bankTemplateOpts.value, row.default_bank_template_id ?? "");
+        payGroupForm.bank_account_id = findOpt(bankAccountOpts.value, row.bank_account_id ?? "");
+    } else if (props.tab === "bank_accounts") {
+        bankAccountForm.clearErrors();
+        bankAccountForm.code = row.code;
+        bankAccountForm.account_name = row.account_name;
+        bankAccountForm.bank_name = row.bank_name;
+        bankAccountForm.account_number = row.account_number;
+        bankAccountForm.ifsc_code = row.ifsc_code;
+        bankAccountForm.branch_name = row.branch_name ?? "";
+        bankAccountForm.default_bank_template_id = findOpt(bankTemplateOpts.value, row.default_bank_template_id ?? "");
+        bankAccountForm.tally_ledger_name = row.tally_ledger_name ?? "";
+        bankAccountForm.is_active = Boolean(row.is_active);
     }
     isFormModalActive.value = true;
 };
@@ -163,10 +233,12 @@ const submitForm = () => {
     } else if (props.tab === "pay_groups") {
         payGroupForm.transform((data) => ({
             ...data,
+            company_id: unwrap(data.company_id),
             pay_frequency: unwrap(data.pay_frequency),
             l1_approver_user_id: unwrap(data.l1_approver_user_id),
             l2_approver_user_id: unwrap(data.l2_approver_user_id),
             default_bank_template_id: unwrap(data.default_bank_template_id),
+            bank_account_id: unwrap(data.bank_account_id),
         }));
         if (editingId.value) {
             payGroupForm.put(route("hrms.payroll.setup.payGroups.update", editingId.value), {
@@ -174,6 +246,20 @@ const submitForm = () => {
             });
         } else {
             payGroupForm.post(route("hrms.payroll.setup.payGroups.store"), {
+                onSuccess: () => (isFormModalActive.value = false),
+            });
+        }
+    } else if (props.tab === "bank_accounts") {
+        bankAccountForm.transform((data) => ({
+            ...data,
+            default_bank_template_id: unwrap(data.default_bank_template_id),
+        }));
+        if (editingId.value) {
+            bankAccountForm.put(route("hrms.payroll.setup.bankAccounts.update", editingId.value), {
+                onSuccess: () => (isFormModalActive.value = false),
+            });
+        } else {
+            bankAccountForm.post(route("hrms.payroll.setup.bankAccounts.store"), {
                 onSuccess: () => (isFormModalActive.value = false),
             });
         }
@@ -207,6 +293,8 @@ const deleteRecord = (row) => {
         router.delete(route("hrms.payroll.setup.components.destroy", row.id));
     } else if (props.tab === "pay_groups") {
         router.delete(route("hrms.payroll.setup.payGroups.destroy", row.id));
+    } else if (props.tab === "bank_accounts") {
+        router.delete(route("hrms.payroll.setup.bankAccounts.destroy", row.id));
     }
 };
 
@@ -263,12 +351,12 @@ const submitImport = () => {
             </div>
 
             <CardBox class="mb-6" has-table>
-                <Table :resource="props.records">
+                <Table :key="props.tab" :resource="props.records" :resourceNeo="props.resourceNeo">
                     <!-- Actions slot -->
-                    <template #cell(Actions)="{ item }">
+                    <template #cell(actions)="{ item }">
                         <BaseButtons type="justify-start" no-wrap>
                             <BaseButton
-                                v-if="can('hrmsPayroll_edit') && (props.tab === 'components' || props.tab === 'pay_groups')"
+                                v-if="can('hrmsPayroll_edit') && (props.tab === 'components' || props.tab === 'pay_groups' || props.tab === 'bank_accounts')"
                                 :icon="mdiFileEdit"
                                 color="info"
                                 small
@@ -276,7 +364,7 @@ const submitImport = () => {
                                 @click="openEditModal(item)"
                             />
                             <BaseButton
-                                v-if="can('hrmsPayroll_delete') && (props.tab === 'components' || props.tab === 'pay_groups')"
+                                v-if="can('hrmsPayroll_delete') && (props.tab === 'components' || props.tab === 'pay_groups' || props.tab === 'bank_accounts')"
                                 :icon="mdiTrashCan"
                                 color="danger"
                                 small
@@ -310,14 +398,17 @@ const submitImport = () => {
                         <FormControl v-model="compForm.formula_or_value" required />
                     </FormField>
                     <div class="flex flex-wrap gap-4 pt-2">
-                        <FormCheckRadio v-model="compForm.is_pf_wage" label="Consider for EPF" type="checkbox" />
-                        <FormCheckRadio v-model="compForm.is_esic_wage" label="Consider for ESIC" type="checkbox" />
-                        <FormCheckRadio v-model="compForm.is_pt_wage" label="Consider for PT" type="checkbox" />
+                        <FormCheckRadio v-model="compForm.is_pf_wage" name="is_pf_wage" :input-value="true" label="Consider for EPF" type="checkbox" />
+                        <FormCheckRadio v-model="compForm.is_esic_wage" name="is_esic_wage" :input-value="true" label="Consider for ESIC" type="checkbox" />
+                        <FormCheckRadio v-model="compForm.is_pt_wage" name="is_pt_wage" :input-value="true" label="Consider for PT" type="checkbox" />
                     </div>
                 </div>
 
                 <!-- Pay Group Form -->
                 <div v-else-if="props.tab === 'pay_groups'" class="space-y-3">
+                    <FormField label="Employer Company">
+                        <FormControl v-model="payGroupForm.company_id" :options="companyOpts" type="select" />
+                    </FormField>
                     <FormField label="Code & Name">
                         <FormControl v-model="payGroupForm.code" placeholder="M-STAFF" required />
                         <FormControl v-model="payGroupForm.name" placeholder="Monthly Staff Pay Group" required />
@@ -326,12 +417,36 @@ const submitImport = () => {
                         <FormControl v-model="payGroupForm.pay_frequency" :options="freqOpts" type="select" />
                     </FormField>
                     <FormField label="L1 & L2 Approvers">
-                        <FormControl v-model="payGroupForm.l1_approver_user_id" :options="[{id: '', label: '-- None --'}, ...props.users]" type="select" />
-                        <FormControl v-model="payGroupForm.l2_approver_user_id" :options="[{id: '', label: '-- None --'}, ...props.users]" type="select" />
+                        <FormControl v-model="payGroupForm.l1_approver_user_id" :options="userOpts" type="select" />
+                        <FormControl v-model="payGroupForm.l2_approver_user_id" :options="userOpts" type="select" />
+                    </FormField>
+                    <FormField label="Company Salary Bank Account">
+                        <FormControl v-model="payGroupForm.bank_account_id" :options="bankAccountOpts" type="select" />
                     </FormField>
                     <FormField label="Default Bank Submission Template">
-                        <FormControl v-model="payGroupForm.default_bank_template_id" :options="[{id: '', label: '-- Standard NEFT --'}, ...props.bankTemplates]" type="select" />
+                        <FormControl v-model="payGroupForm.default_bank_template_id" :options="bankTemplateOpts" type="select" />
                     </FormField>
+                </div>
+
+                <!-- Bank Accounts Form -->
+                <div v-else-if="props.tab === 'bank_accounts'" class="space-y-3">
+                    <FormField label="Code & Account Label" :error="bankAccountForm.errors.code || bankAccountForm.errors.account_name">
+                        <FormControl v-model="bankAccountForm.code" placeholder="JT_HDFC" required />
+                        <FormControl v-model="bankAccountForm.account_name" placeholder="JT HDFC Salary A/C" required />
+                    </FormField>
+                    <FormField label="Bank Name & Branch" :error="bankAccountForm.errors.bank_name">
+                        <FormControl v-model="bankAccountForm.bank_name" placeholder="HDFC Bank" required />
+                        <FormControl v-model="bankAccountForm.branch_name" placeholder="Howrah" />
+                    </FormField>
+                    <FormField label="Account Number & IFSC" :error="bankAccountForm.errors.account_number || bankAccountForm.errors.ifsc_code">
+                        <FormControl v-model="bankAccountForm.account_number" placeholder="50200012345678" required />
+                        <FormControl v-model="bankAccountForm.ifsc_code" placeholder="HDFC0000123" required />
+                    </FormField>
+                    <FormField label="Default Export Template & Tally Bank Ledger">
+                        <FormControl v-model="bankAccountForm.default_bank_template_id" :options="bankTemplateOpts" type="select" />
+                        <FormControl v-model="bankAccountForm.tally_ledger_name" placeholder="HDFC Bank Salary A/c" />
+                    </FormField>
+                    <FormCheckRadio v-model="bankAccountForm.is_active" label="Active" type="switch" name="bank_acc_active" :input-value="true" />
                 </div>
 
                 <!-- Statutory Rules Form -->
@@ -358,8 +473,8 @@ const submitImport = () => {
                 <!-- Structure Form -->
                 <div v-else-if="props.tab === 'structures'" class="space-y-3">
                     <FormField label="Employee & Pay Group">
-                        <FormControl v-model="structForm.employee_id" :options="props.employees.map(e => ({id: e.id, label: `${e.emp_code} - ${e.full_name}`}))" type="select" required />
-                        <FormControl v-model="structForm.pay_group_id" :options="props.payGroups.map(p => ({id: p.id, label: p.name}))" type="select" required />
+                        <FormControl v-model="structForm.employee_id" :options="empOpts" type="select" required />
+                        <FormControl v-model="structForm.pay_group_id" :options="payGroupOpts" type="select" required />
                     </FormField>
                     <FormField label="Effective Date & Monthly Gross">
                         <FormControl v-model="structForm.effective_from" type="date" required />
@@ -374,7 +489,7 @@ const submitImport = () => {
                 <!-- Revision Form -->
                 <div v-else-if="props.tab === 'revisions'" class="space-y-3">
                     <FormField label="Employee">
-                        <FormControl v-model="revForm.employee_id" :options="props.employees.map(e => ({id: e.id, label: `${e.emp_code} - ${e.full_name}`}))" type="select" required />
+                        <FormControl v-model="revForm.employee_id" :options="empOpts" type="select" required />
                     </FormField>
                     <FormField label="New Monthly Gross & Effective Date">
                         <FormControl v-model="revForm.new_gross" type="number" step="0.01" required />
@@ -383,7 +498,7 @@ const submitImport = () => {
                     <FormField label="Remarks">
                         <FormControl v-model="revForm.remarks" placeholder="Annual Appraisal / Promotion" />
                     </FormField>
-                    <FormCheckRadio v-model="revForm.arrear_applicable" label="Calculate Arrears in next PayRun" type="checkbox" />
+                    <FormCheckRadio v-model="revForm.arrear_applicable" name="arrear_applicable" :input-value="true" label="Calculate Arrears in next PayRun" type="checkbox" />
                 </div>
             </CardBoxModal>
 

@@ -18,7 +18,6 @@ use SignageFlow\Hrms\Models\PayGroup;
 use SignageFlow\Hrms\Models\PayRun;
 use SignageFlow\Hrms\Models\PayRunItem;
 use SignageFlow\Hrms\Services\BankAndTallyExportService;
-use SignageFlow\Hrms\Services\FinancialYearHelper;
 use SignageFlow\Hrms\Services\PayRunProcessingService;
 use Spatie\QueryBuilder\AllowedFilter;
 use Spatie\QueryBuilder\AllowedSort;
@@ -56,7 +55,22 @@ class PayRunController extends Controller
 
         return Inertia::render('Hrms/Payroll/PayRunIndex', [
             'payRuns' => $payRuns,
-            'payGroups' => PayGroup::where('is_active', true)->orderBy('name')->get(['id', 'name', 'pay_frequency']),
+            'payGroups' => PayGroup::with('company')
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'name', 'pay_frequency', 'company_id'])
+                ->map(function (PayGroup $pg) {
+                    $missing = $pg->company ? $pg->company->missingPayrollFields() : [];
+
+                    return [
+                        'id' => $pg->id,
+                        'name' => $pg->name,
+                        'pay_frequency' => $pg->pay_frequency,
+                        'company_id' => $pg->company_id,
+                        'company_name' => $pg->company?->name,
+                        'missing_payroll_fields' => $missing,
+                    ];
+                }),
             'resourceNeo' => [
                 'resourceName' => 'hrms.payroll.payruns',
                 'resourceTitle' => 'PayRuns',
@@ -97,35 +111,10 @@ class PayRunController extends Controller
             'sync_options' => 'nullable|array',
         ]);
 
-        $group = PayGroup::findOrFail($data['pay_group_id']);
-        $suffix = $group->pay_frequency === 'weekly' && ! empty($data['week_number']) ? '-W'.$data['week_number'] : '';
-        $runCode = sprintf('PR-%s-%04d%02d%s-%s', $group->code, $data['period_year'], $data['period_month'], $suffix, substr(uniqid(), -4));
-
-        $payRun = PayRun::create([
-            'run_code' => $runCode,
-            'pay_group_id' => $group->id,
-            'pay_frequency' => $group->pay_frequency,
-            'financial_year' => FinancialYearHelper::forDate($data['period_start']),
-            'period_year' => $data['period_year'],
-            'period_month' => $data['period_month'],
-            'week_number' => $data['week_number'] ?? null,
-            'period_start' => $data['period_start'],
-            'period_end' => $data['period_end'],
-            'sync_options' => $data['sync_options'] ?? [
-                'absent' => true,
-                'leave' => true,
-                'late' => true,
-                'early_out' => false,
-                'ot' => true,
-                'break_hours' => false,
-            ],
-            'stage' => 'initialized',
-        ]);
-
-        $processor->initializeItems($payRun);
+        $payRun = $processor->createAndInitialize($data);
 
         return redirect()->route('hrms.payroll.payruns.show', $payRun->id)
-            ->with(['message' => "PayRun {$runCode} initialized.", 'msg_type' => 'success']);
+            ->with(['message' => "PayRun {$payRun->run_code} initialized.", 'msg_type' => 'success']);
     }
 
     public function show(Request $request, PayRun $payRun)
@@ -309,7 +298,12 @@ class PayRunController extends Controller
 
     public function exportBank(Request $request, PayRun $payRun, BankAndTallyExportService $exporter)
     {
-        $tpl = $request->filled('template_id') ? BankTemplate::find($request->input('template_id')) : $payRun->payGroup?->defaultBankTemplate;
+        $payRun->loadMissing(['payGroup.bankAccount.defaultBankTemplate', 'payGroup.company.salaryBankAccount.defaultBankTemplate', 'payGroup.defaultBankTemplate']);
+        $tpl = $request->filled('template_id')
+            ? BankTemplate::find($request->input('template_id'))
+            : ($payRun->payGroup?->bankAccount?->defaultBankTemplate
+                ?? $payRun->payGroup?->company?->salaryBankAccount?->defaultBankTemplate
+                ?? $payRun->payGroup?->defaultBankTemplate);
         $built = $exporter->buildBankSpreadsheet($payRun, $tpl);
         $ext = $built['format'];
 

@@ -60,7 +60,7 @@ const editItemForm = useForm({
 const importForm = useForm({ file: null });
 
 const switchTab = (tabKey) => {
-    router.get(route("hrms.payroll.payruns.show", props.payRun.id), { tab: tabKey }, { preserveState: true, replace: true });
+    router.get(route("hrms.payroll.payruns.show", props.payRun.id), { tab: tabKey }, { preserveState: false, replace: true });
 };
 
 const triggerSync = () => {
@@ -234,8 +234,8 @@ const submitImportOverrides = () => {
             </div>
 
             <CardBox class="mb-6" has-table>
-                <Table :resource="props.items">
-                    <template #cell(Actions)="{ item }">
+                <Table :key="props.tab" :resource="props.items" :resourceNeo="props.resourceNeo">
+                    <template #cell(actions)="{ item }">
                         <BaseButtons type="justify-start" no-wrap>
                             <BaseButton
                                 v-if="props.payRun.stage === 'initialized' && can('hrmsPayroll_edit')"

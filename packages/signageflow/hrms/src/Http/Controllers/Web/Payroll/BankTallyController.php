@@ -69,7 +69,12 @@ class BankTallyController extends Controller
 
     public function downloadBankFile(Request $request, PayRun $payRun, BankAndTallyExportService $exporter)
     {
-        $tpl = $request->filled('template_id') ? BankTemplate::find($request->input('template_id')) : $payRun->payGroup?->defaultBankTemplate;
+        $payRun->loadMissing(['payGroup.bankAccount.defaultBankTemplate', 'payGroup.company.salaryBankAccount.defaultBankTemplate', 'payGroup.defaultBankTemplate']);
+        $tpl = $request->filled('template_id')
+            ? BankTemplate::find($request->input('template_id'))
+            : ($payRun->payGroup?->bankAccount?->defaultBankTemplate
+                ?? $payRun->payGroup?->company?->salaryBankAccount?->defaultBankTemplate
+                ?? $payRun->payGroup?->defaultBankTemplate);
         $built = $exporter->buildBankSpreadsheet($payRun, $tpl);
         $ext = $built['format'];
 

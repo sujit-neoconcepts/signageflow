@@ -205,6 +205,8 @@ const submitAct = () => {
                     </FormField>
                     <FormCheckRadio
                         v-model="form.bridge_to_expense"
+                        name="bridge_to_expense"
+                        :input-value="true"
                         label="Bridge into SignageFlow Host Expenses table"
                         type="checkbox"
                     />

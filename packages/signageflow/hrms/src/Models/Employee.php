@@ -97,6 +97,16 @@ class Employee extends Model
         return $this->belongsTo(WorkLocation::class, 'work_location_id');
     }
 
+    public function payGroup()
+    {
+        return $this->belongsTo(PayGroup::class, 'pay_group_id');
+    }
+
+    public function payRunItems()
+    {
+        return $this->hasMany(PayRunItem::class, 'employee_id');
+    }
+
     public function assignedWorkLocations()
     {
         return $this->belongsToMany(WorkLocation::class, 'hrms_employee_work_locations', 'employee_id', 'work_location_id')

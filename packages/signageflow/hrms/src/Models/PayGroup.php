@@ -15,6 +15,16 @@ class PayGroup extends Model
         'is_active' => 'boolean',
     ];
 
+    public function company()
+    {
+        return $this->belongsTo(Company::class, 'company_id');
+    }
+
+    public function bankAccount()
+    {
+        return $this->belongsTo(BankAccount::class, 'bank_account_id');
+    }
+
     public function l1Approver()
     {
         return $this->belongsTo(config('hrms.models.user'), 'l1_approver_user_id');

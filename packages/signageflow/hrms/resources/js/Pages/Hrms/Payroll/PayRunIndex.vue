@@ -39,8 +39,15 @@ const currentMonth = now.getMonth() + 1;
 const firstDay = new Date(currentYear, currentMonth - 1, 1).toISOString().substring(0, 10);
 const lastDay = new Date(currentYear, currentMonth, 0).toISOString().substring(0, 10);
 
+const payGroupOpts = computed(() =>
+    (props.payGroups || []).map((p) => ({
+        id: p.id,
+        label: `${p.name} (${p.pay_frequency})${p.company_name ? " · " + p.company_name : ""}`,
+    }))
+);
+
 const form = useForm({
-    pay_group_id: props.payGroups?.[0]?.id ?? null,
+    pay_group_id: payGroupOpts.value[0] ?? null,
     period_year: currentYear,
     period_month: currentMonth,
     week_number: null,
@@ -59,6 +66,7 @@ const form = useForm({
 const selectedPayGroup = computed(() =>
     props.payGroups.find((p) => p.id === (form.pay_group_id?.id ?? form.pay_group_id))
 );
+const missingCompanyFields = computed(() => selectedPayGroup.value?.missing_payroll_fields ?? []);
 
 const unwrap = (val) => (val && typeof val === "object" ? val.id : val) || null;
 
@@ -93,7 +101,7 @@ const submitCreate = () => {
             </NotificationBar>
 
             <CardBox class="mb-6" has-table>
-                <Table :resource="props.payRuns">
+                <Table :resource="props.payRuns" :resourceNeo="props.resourceNeo">
                     <template #cell(stage)="{ item }">
                         <span
                             class="px-2 py-0.5 text-xs font-semibold rounded-full"
@@ -107,7 +115,7 @@ const submitCreate = () => {
                             {{ item.stage.toUpperCase() }}
                         </span>
                     </template>
-                    <template #cell(Actions)="{ item }">
+                    <template #cell(actions)="{ item }">
                         <BaseButtons type="justify-start" no-wrap>
                             <BaseButton
                                 :icon="mdiEye"
@@ -126,18 +134,27 @@ const submitCreate = () => {
                 v-model="isCreateModalActive"
                 title="Initialize New PayRun (Stage 1)"
                 button-label="Create & Initialize"
+                :hasFooter="false"
                 has-cancel
-                @confirm="submitCreate"
             >
-                <div class="space-y-4">
-                    <FormField label="Pay Group">
+                <form @submit.prevent="submitCreate" class="space-y-4">
+                    <FormField label="Pay Group" required :error="form.errors.pay_group_id">
                         <FormControl
                             v-model="form.pay_group_id"
-                            :options="props.payGroups.map(p => ({ id: p.id, label: `${p.name} (${p.pay_frequency})` }))"
+                            :options="payGroupOpts"
                             type="select"
                             required
                         />
                     </FormField>
+
+                    <div
+                        v-if="missingCompanyFields.length > 0"
+                        class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800"
+                    >
+                        <strong>Payroll blocked for {{ selectedPayGroup?.company_name }}:</strong>
+                        Fill missing company fields before starting a PayRun:
+                        <b>{{ missingCompanyFields.join(", ") }}</b>.
+                    </div>
 
                     <div class="grid grid-cols-2 gap-4">
                         <FormField label="Year">
@@ -169,15 +186,24 @@ const submitCreate = () => {
                             Live Attendance & Leave Sync Checkboxes:
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-sm">
-                            <FormCheckRadio v-model="form.sync_options.absent" label="Deduct Absent Days" type="checkbox" />
-                            <FormCheckRadio v-model="form.sync_options.leave" label="Sync Paid/Unpaid Leave" type="checkbox" />
-                            <FormCheckRadio v-model="form.sync_options.late" label="Apply Late Deductions" type="checkbox" />
-                            <FormCheckRadio v-model="form.sync_options.ot" label="Include Overtime Hours" type="checkbox" />
-                            <FormCheckRadio v-model="form.sync_options.early_out" label="Apply Early-Out Rule" type="checkbox" />
-                            <FormCheckRadio v-model="form.sync_options.break_hours" label="Sync Break Violations" type="checkbox" />
+                            <FormCheckRadio v-model="form.sync_options.absent" name="sync_absent" :input-value="true" label="Deduct Absent Days" type="checkbox" />
+                            <FormCheckRadio v-model="form.sync_options.leave" name="sync_leave" :input-value="true" label="Sync Paid/Unpaid Leave" type="checkbox" />
+                            <FormCheckRadio v-model="form.sync_options.late" name="sync_late" :input-value="true" label="Apply Late Deductions" type="checkbox" />
+                            <FormCheckRadio v-model="form.sync_options.ot" name="sync_ot" :input-value="true" label="Include Overtime Hours" type="checkbox" />
+                            <FormCheckRadio v-model="form.sync_options.early_out" name="sync_early_out" :input-value="true" label="Apply Early-Out Rule" type="checkbox" />
+                            <FormCheckRadio v-model="form.sync_options.break_hours" name="sync_break_hours" :input-value="true" label="Sync Break Violations" type="checkbox" />
                         </div>
                     </div>
-                </div>
+                    <div class="flex justify-end gap-2 border-t pt-3">
+                        <BaseButton label="Cancel" color="info" outline @click="isCreateModalActive = false" />
+                        <BaseButton
+                            type="submit"
+                            color="info"
+                            label="Create & Initialize"
+                            :disabled="form.processing || missingCompanyFields.length > 0"
+                        />
+                    </div>
+                </form>
             </CardBoxModal>
         </SectionMain>
     </LayoutAuthenticated>

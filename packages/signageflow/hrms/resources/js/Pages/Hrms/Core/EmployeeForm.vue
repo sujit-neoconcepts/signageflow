@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { Head, Link, useForm } from "@inertiajs/vue3";
 import {
     mdiAccountBoxMultiple,
@@ -12,6 +12,7 @@ import {
     mdiPlus,
     mdiTrashCan,
     mdiContentCopy,
+    mdiLock,
 } from "@mdi/js";
 import LayoutAuthenticated from "@/layouts/LayoutAuthenticated.vue";
 import SectionMain from "@/components/SectionMain.vue";
@@ -30,6 +31,10 @@ const props = defineProps({
     employee: Object,
     activeSalaryStructure: Object,
     avatarUrl: String,
+    isCompanyLocked: {
+        type: Boolean,
+        default: false,
+    },
     orgOptions: Object,
     hostUsers: Array,
 });
@@ -38,33 +43,49 @@ const isEdit = !!props.employee?.id;
 const activeModule = ref("general");
 const additionalSubTab = ref("personal");
 const avatarPreview = ref(props.avatarUrl || null);
+const empCodeManuallyEdited = ref(isEdit && !!props.employee?.emp_code);
 
 const modules = [
-    { key: "general", label: "General", sub: "Identity, Org & Dependants", icon: mdiAccountCircle },
+    { key: "general", label: "General", sub: "Company, Identity & Placement", icon: mdiAccountCircle },
     { key: "attendance", label: "Attendance", sub: "Shift, Geofence & OT", icon: mdiCalendarClock },
     { key: "leave", label: "Leave", sub: "Approval Chain", icon: mdiBeach },
     { key: "payroll", label: "Payroll & Bank", sub: "Salary, Bank & Statutory", icon: mdiCashMultiple },
     { key: "additional", label: "Additional Detail", sub: "Address, Family & Education", icon: mdiCardAccountDetails },
 ];
 
+const unwrap = (val) => (val && typeof val === "object" ? val.id : val) || null;
+const findOpt = (opts, id) => opts.find((o) => o.id === id) || opts[0];
+
 const toOpt = (arr, extra = "-- None --") => [
     { id: "", label: extra },
-    ...(arr || []).map((x) => ({ id: x.id, label: x.full_name ? `${x.emp_code} - ${x.full_name}` : x.name })),
+    ...(arr || []).map((x) => ({
+        id: x.id,
+        label: x.full_name ? `${x.emp_code} - ${x.full_name}` : x.name,
+    })),
 ];
 
-const userOpts = computed(() => [{ id: "", label: "-- Not Linked --" }, ...(props.hostUsers || []).map((u) => ({ id: u.id, label: `${u.name} (${u.email})` }))]);
-const companyOpts = computed(() => toOpt(props.orgOptions.companies));
-const deptOpts = computed(() => toOpt(props.orgOptions.departments));
-const secOpts = computed(() => toOpt(props.orgOptions.sections));
+const companyOpts = computed(() => [
+    { id: "", label: "-- Select Employer Company --" },
+    ...(props.orgOptions.companies || []).map((c) => ({
+        id: c.id,
+        label: c.legal_name ? `${c.name} (${c.code})` : c.name,
+    })),
+]);
+
+const userOpts = computed(() => [
+    { id: "", label: "-- Not Linked --" },
+    ...(props.hostUsers || []).map((u) => ({ id: u.id, label: `${u.name} (${u.email})` })),
+]);
 const desigOpts = computed(() => toOpt(props.orgOptions.designations));
 const catOpts = computed(() => toOpt(props.orgOptions.categories));
 const extraClassOpts = computed(() => toOpt(props.orgOptions.extraClassifications));
 const shiftOpts = computed(() => toOpt(props.orgOptions.shifts));
-const locOpts = computed(() => toOpt(props.orgOptions.workLocations));
-const approverOpts = computed(() => toOpt(props.orgOptions.approvers));
-const payGroupOpts = computed(() => toOpt(props.orgOptions.payGroups, "-- Skip Salary Assignment --"));
-
-const findOpt = (opts, id) => opts.find((o) => o.id === id) || opts[0];
+const ptStateOpts = computed(() => props.orgOptions.ptStates || [
+    { id: "WB", label: "West Bengal (WB)" },
+    { id: "MH", label: "Maharashtra (MH)" },
+    { id: "GJ", label: "Gujarat (GJ)" },
+    { id: "KA", label: "Karnataka (KA)" },
+]);
 
 const genderOpts = [
     { id: "male", label: "Male" },
@@ -127,11 +148,6 @@ const accountTypeOpts = [
     { id: "savings", label: "Savings" },
     { id: "current", label: "Current" },
 ];
-const ptStateOpts = [
-    { id: "MH", label: "Maharashtra (MH)" },
-    { id: "GJ", label: "Gujarat (GJ)" },
-    { id: "KA", label: "Karnataka (KA)" },
-];
 const taxRegimeOpts = [
     { id: "new", label: "New Regime" },
     { id: "old", label: "Old Regime" },
@@ -143,8 +159,13 @@ const educationLevelOpts = [
 
 const emptyAddress = () => ({ address1: "", address2: "", city: "", state: "", postal_code: "", country: "India" });
 
+const initialCompanyId = props.employee?.company_id ?? "";
+const initialDeptId = props.employee?.department_id ?? "";
+const initialPayGroupId = props.employee?.pay_group_id ?? props.activeSalaryStructure?.pay_group_id ?? "";
+
 const form = useForm({
     avatar: null,
+    company_id: findOpt(companyOpts.value, initialCompanyId),
     emp_code: props.employee?.emp_code ?? "",
     user_id: findOpt(userOpts.value, props.employee?.user_id ?? ""),
     first_name: props.employee?.first_name ?? "",
@@ -163,9 +184,8 @@ const form = useForm({
     date_of_exit: props.employee?.date_of_exit?.slice(0, 10) ?? "",
     employment_status: findOpt(statusOpts, props.employee?.employment_status ?? "active"),
     employment_type: findOpt(typeOpts, props.employee?.employment_type ?? "permanent"),
-    company_id: findOpt(companyOpts.value, props.employee?.company_id ?? ""),
-    department_id: findOpt(deptOpts.value, props.employee?.department_id ?? ""),
-    section_id: findOpt(secOpts.value, props.employee?.section_id ?? ""),
+    department_id: findOpt(toOpt(props.orgOptions.departments), initialDeptId),
+    section_id: findOpt(toOpt(props.orgOptions.sections), props.employee?.section_id ?? ""),
     designation_id: findOpt(desigOpts.value, props.employee?.designation_id ?? ""),
     category_id: findOpt(catOpts.value, props.employee?.category_id ?? ""),
     extra_classification_id: findOpt(extraClassOpts.value, props.employee?.extra_classification_id ?? ""),
@@ -173,7 +193,8 @@ const form = useForm({
     days_per_week: props.employee?.days_per_week ?? 6,
     currency: findOpt(currencyOpts, props.employee?.currency ?? "INR"),
     default_shift_id: findOpt(shiftOpts.value, props.employee?.default_shift_id ?? ""),
-    work_location_id: findOpt(locOpts.value, props.employee?.work_location_id ?? ""),
+    work_location_id: findOpt(toOpt(props.orgOptions.workLocations), props.employee?.work_location_id ?? ""),
+    pay_group_id: findOpt(toOpt(props.orgOptions.payGroups), initialPayGroupId),
     assigned_locations: (props.employee?.assigned_work_locations || []).map((l) => ({ id: l.id, name: l.name })),
     rest_day: findOpt(restDayOpts, props.employee?.rest_day ?? "SUN"),
     ot_type: findOpt(otTypeOpts, props.employee?.ot_type ?? "normal_rate"),
@@ -183,9 +204,9 @@ const form = useForm({
         ot_2_0: props.employee?.ot_rates_json?.ot_2_0 ?? 0,
         ot_3_0: props.employee?.ot_rates_json?.ot_3_0 ?? 0,
     },
-    l1_approver_id: findOpt(approverOpts.value, props.employee?.l1_approver_id ?? ""),
-    l2_approver_id: findOpt(approverOpts.value, props.employee?.l2_approver_id ?? ""),
-    backup_approver_id: findOpt(approverOpts.value, props.employee?.backup_approver_id ?? ""),
+    l1_approver_id: findOpt(toOpt(props.orgOptions.approvers), props.employee?.l1_approver_id ?? ""),
+    l2_approver_id: findOpt(toOpt(props.orgOptions.approvers), props.employee?.l2_approver_id ?? ""),
+    backup_approver_id: findOpt(toOpt(props.orgOptions.approvers), props.employee?.backup_approver_id ?? ""),
     geofence_mode: findOpt(geofenceOpts, props.employee?.geofence_mode ?? "inherit"),
     selfie_required: findOpt(
         selfieOpts,
@@ -209,7 +230,7 @@ const form = useForm({
     bank_account_no: props.employee?.bank_account_no ?? "",
     account_type: findOpt(accountTypeOpts, props.employee?.account_type ?? "savings"),
     bank_ifsc: props.employee?.bank_ifsc ?? "",
-    pt_state_code: findOpt(ptStateOpts, props.employee?.pt_state_code ?? "MH"),
+    pt_state_code: findOpt(ptStateOpts.value, props.employee?.pt_state_code ?? "WB"),
     epf_enabled: props.employee?.epf_enabled ?? true,
     esic_enabled: props.employee?.esic_enabled ?? false,
     pt_enabled: props.employee?.pt_enabled ?? true,
@@ -234,12 +255,105 @@ const form = useForm({
     emergency_contact_relation: props.employee?.emergency_contact_relation ?? "",
     emergency_contact_phone: props.employee?.emergency_contact_phone ?? "",
     remarks: props.employee?.remarks ?? "",
-    salary_pay_group_id: findOpt(payGroupOpts.value, props.activeSalaryStructure?.pay_group_id ?? ""),
+    salary_pay_group_id: findOpt(toOpt(props.orgOptions.payGroups), initialPayGroupId),
     salary_monthly_gross: props.activeSalaryStructure?.monthly_gross ?? "",
     salary_basic_salary: props.activeSalaryStructure?.basic_salary ?? "",
     salary_monthly_ctc: props.activeSalaryStructure?.monthly_ctc ?? "",
     salary_effective_from: props.activeSalaryStructure?.effective_from?.slice(0, 10) ?? "",
 });
+
+const selectedCompanyId = computed(() => unwrap(form.company_id));
+const selectedCompany = computed(() =>
+    (props.orgOptions.companies || []).find((c) => c.id === selectedCompanyId.value) || null
+);
+const selectedDeptId = computed(() => unwrap(form.department_id));
+const selectedDept = computed(() =>
+    (props.orgOptions.departments || []).find((d) => d.id === selectedDeptId.value) || null
+);
+
+const scopeByCompany = (items, labelBuilder = (x) => x.name, emptyLabel = "-- Select --") => {
+    const compId = selectedCompanyId.value;
+    if (!compId) {
+        return [{ id: "", label: "-- Select Employer Company First --" }];
+    }
+    const own = (items || []).filter((x) => x.company_id === compId).map((x) => ({
+        id: x.id,
+        label: labelBuilder(x),
+    }));
+    const shared = (items || []).filter((x) => x.company_id === null || x.company_id === undefined).map((x) => ({
+        id: x.id,
+        label: `${labelBuilder(x)} (Shared / Unassigned)`,
+    }));
+    return [{ id: "", label: emptyLabel }, ...own, ...shared];
+};
+
+const deptOpts = computed(() => scopeByCompany(props.orgOptions.departments, (d) => d.name, "-- Select Department --"));
+const locOpts = computed(() => scopeByCompany(props.orgOptions.workLocations, (l) => l.name, "-- Select Work Location --"));
+const payGroupOpts = computed(() => scopeByCompany(props.orgOptions.payGroups, (p) => `${p.name} (${p.pay_frequency})`, "-- Select Pay Group --"));
+const approverOpts = computed(() => scopeByCompany(props.orgOptions.approvers, (e) => `${e.emp_code} - ${e.full_name}`, "-- None --"));
+
+const assignedLocPool = computed(() =>
+    (props.orgOptions.workLocations || []).filter((l) => !selectedCompanyId.value || l.company_id === selectedCompanyId.value || l.company_id == null)
+);
+
+const secOpts = computed(() => {
+    const dId = selectedDeptId.value;
+    if (!dId) {
+        return [{ id: "", label: "-- Select Department First --" }];
+    }
+    const list = (props.orgOptions.sections || []).filter((s) => s.department_id === dId || !s.department_id);
+    return [
+        { id: "", label: "-- Optional --" },
+        ...list.map((s) => ({
+            id: s.id,
+            label: s.department_id ? s.name : `${s.name} (Shared / Unassigned)`,
+        })),
+    ];
+});
+
+const clearIfNotIn = (field, opts) => {
+    const curId = unwrap(form[field]);
+    if (!curId) return;
+    if (!opts.some((o) => o.id === curId)) {
+        form[field] = opts[0];
+    }
+};
+
+watch(selectedCompanyId, (newCompId) => {
+    const comp = (props.orgOptions.companies || []).find((c) => c.id === newCompId);
+    if (!isEdit && comp && !empCodeManuallyEdited.value) {
+        form.emp_code = comp.next_emp_code || "";
+    }
+    if (!isEdit && comp?.pt_state_code) {
+        const ptOpt = ptStateOpts.value.find((s) => s.id === comp.pt_state_code);
+        if (ptOpt) form.pt_state_code = ptOpt;
+    }
+
+    clearIfNotIn("department_id", deptOpts.value);
+    clearIfNotIn("section_id", secOpts.value);
+    clearIfNotIn("work_location_id", locOpts.value);
+    clearIfNotIn("pay_group_id", payGroupOpts.value);
+    clearIfNotIn("l1_approver_id", approverOpts.value);
+    clearIfNotIn("l2_approver_id", approverOpts.value);
+    clearIfNotIn("backup_approver_id", approverOpts.value);
+});
+
+watch(selectedDeptId, () => {
+    clearIfNotIn("section_id", secOpts.value);
+});
+
+const onEmpCodeInput = (val) => {
+    const str = String(val ?? "");
+    if (!str.trim()) {
+        empCodeManuallyEdited.value = false;
+        return;
+    }
+    if (selectedCompany.value && str === selectedCompany.value.next_emp_code) {
+        empCodeManuallyEdited.value = false;
+    } else {
+        empCodeManuallyEdited.value = true;
+    }
+};
 
 const confirmBankAccount = ref(props.employee?.bank_account_no ?? "");
 const bankAccountMismatch = computed(
@@ -264,46 +378,48 @@ const copyPresentToPermanent = () => {
     form.permanent_address = { ...form.present_address };
 };
 
-const unwrap = (val) => (val && typeof val === "object" ? val.id : val) || null;
-
 const submitForm = () => {
     if (bankAccountMismatch.value) {
         activeModule.value = "payroll";
         return;
     }
 
-    const transformed = form.transform((data) => ({
-        ...data,
-        _method: isEdit ? "put" : "post",
-        user_id: unwrap(data.user_id),
-        gender: unwrap(data.gender),
-        marital_status: unwrap(data.marital_status),
-        blood_group: unwrap(data.blood_group),
-        employment_status: unwrap(data.employment_status),
-        employment_type: unwrap(data.employment_type),
-        company_id: unwrap(data.company_id),
-        department_id: unwrap(data.department_id),
-        section_id: unwrap(data.section_id),
-        designation_id: unwrap(data.designation_id),
-        category_id: unwrap(data.category_id),
-        extra_classification_id: unwrap(data.extra_classification_id),
-        currency: unwrap(data.currency) || "INR",
-        default_shift_id: unwrap(data.default_shift_id),
-        work_location_id: unwrap(data.work_location_id),
-        assigned_location_ids: (data.assigned_locations || []).map((l) => l.id),
-        rest_day: unwrap(data.rest_day),
-        ot_type: unwrap(data.ot_type),
-        l1_approver_id: unwrap(data.l1_approver_id),
-        l2_approver_id: unwrap(data.l2_approver_id),
-        backup_approver_id: unwrap(data.backup_approver_id),
-        geofence_mode: unwrap(data.geofence_mode),
-        selfie_required: data.selfie_required?.id === "true" ? true : data.selfie_required?.id === "false" ? false : null,
-        payment_mode: unwrap(data.payment_mode) || "bank",
-        account_type: unwrap(data.account_type) || "savings",
-        pt_state_code: unwrap(data.pt_state_code) || "MH",
-        tax_regime: unwrap(data.tax_regime) || "new",
-        salary_pay_group_id: unwrap(data.salary_pay_group_id),
-    }));
+    const transformed = form.transform((data) => {
+        const payGroupId = unwrap(data.pay_group_id);
+        return {
+            ...data,
+            _method: isEdit ? "put" : "post",
+            company_id: unwrap(data.company_id),
+            user_id: unwrap(data.user_id),
+            gender: unwrap(data.gender),
+            marital_status: unwrap(data.marital_status),
+            blood_group: unwrap(data.blood_group),
+            employment_status: unwrap(data.employment_status),
+            employment_type: unwrap(data.employment_type),
+            department_id: unwrap(data.department_id),
+            section_id: unwrap(data.section_id),
+            designation_id: unwrap(data.designation_id),
+            category_id: unwrap(data.category_id),
+            extra_classification_id: unwrap(data.extra_classification_id),
+            currency: unwrap(data.currency) || "INR",
+            default_shift_id: unwrap(data.default_shift_id),
+            work_location_id: unwrap(data.work_location_id),
+            pay_group_id: payGroupId,
+            salary_pay_group_id: payGroupId,
+            assigned_location_ids: (data.assigned_locations || []).map((l) => l.id),
+            rest_day: unwrap(data.rest_day),
+            ot_type: unwrap(data.ot_type),
+            l1_approver_id: unwrap(data.l1_approver_id),
+            l2_approver_id: unwrap(data.l2_approver_id),
+            backup_approver_id: unwrap(data.backup_approver_id),
+            geofence_mode: unwrap(data.geofence_mode),
+            selfie_required: data.selfie_required?.id === "true" ? true : data.selfie_required?.id === "false" ? false : null,
+            payment_mode: unwrap(data.payment_mode) || "bank",
+            account_type: unwrap(data.account_type) || "savings",
+            pt_state_code: unwrap(data.pt_state_code) || "WB",
+            tax_regime: unwrap(data.tax_regime) || "new",
+        };
+    });
 
     if (isEdit) {
         transformed.post(route("hrms.employees.update", props.employee.id), { forceFormData: true });
@@ -329,11 +445,11 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
 
 <template>
     <LayoutAuthenticated>
-        <Head :title="isEdit ? `Edit ${employee.emp_code}` : 'Onboard New Employee'" />
+        <Head :title="isEdit ? `Edit ${employee.emp_code}` : 'Add Employee'" />
         <SectionMain>
             <SectionTitleLineWithButton
                 :icon="mdiAccountBoxMultiple"
-                :title="isEdit ? `Edit Employee: ${employee.emp_code}` : 'Employee Onboarding'"
+                :title="isEdit ? `Edit Employee: ${employee.emp_code}` : 'Add Employee'"
                 main
             >
                 <Link :href="route('hrms.employees.index')">
@@ -352,7 +468,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
 
             <form @submit.prevent="submitForm" class="pb-20">
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    <!-- Left Module Sidebar (DigiSME Style) -->
+                    <!-- Left Module Sidebar -->
                     <div class="lg:col-span-3 space-y-4">
                         <CardBox class="text-center">
                             <div class="flex flex-col items-center">
@@ -368,8 +484,9 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                     </label>
                                 </div>
                                 <div class="font-bold text-base text-gray-900 dark:text-white">{{ displayFullName }}</div>
-                                <div class="text-xs text-gray-500 mb-2">{{ form.emp_code || "NEW EMPLOYEE" }}</div>
-                                <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full uppercase" :class="statusBadgeClass">
+                                <div class="text-xs text-gray-500">{{ form.emp_code || "NEW EMPLOYEE" }}</div>
+                                <div v-if="selectedCompany" class="text-xs font-medium text-indigo-600 mb-2">{{ selectedCompany.name }}</div>
+                                <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full uppercase mt-1" :class="statusBadgeClass">
                                     {{ unwrap(form.employment_status) || "active" }}
                                 </span>
                             </div>
@@ -401,19 +518,73 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                     <div class="lg:col-span-9 space-y-6">
                         <!-- MODULE 1: GENERAL -->
                         <template v-if="activeModule === 'general'">
+                            <!-- Step 1: Employer Company -->
+                            <CardBox class="border-2 border-indigo-400/70 bg-indigo-50/30 dark:bg-indigo-950/20">
+                                <div class="flex items-center justify-between mb-2">
+                                    <h3 class="text-base font-bold text-indigo-700 dark:text-indigo-300">
+                                        Step 1 · Employer company <span class="text-red-500">*</span>
+                                    </h3>
+                                    <span
+                                        v-if="isCompanyLocked"
+                                        class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800"
+                                    >
+                                        <BaseIcon :path="mdiLock" size="14" /> Locked (Included in PayRun)
+                                    </span>
+                                </div>
+
+                                <FormField :error="form.errors.company_id">
+                                    <FormControl
+                                        v-model="form.company_id"
+                                        :options="companyOpts"
+                                        :disabled="isCompanyLocked"
+                                    />
+                                </FormField>
+
+                                <p class="text-xs text-gray-600 dark:text-gray-400 mt-1">
+                                    Only real employer companies appear here. Cannot be changed after the first payroll.
+                                    <span v-if="isCompanyLocked" class="text-amber-700 font-medium">
+                                        To transfer this employee to another legal company, process an exit and create a new joining.
+                                    </span>
+                                </p>
+
+                                <div class="mt-3 pt-3 border-t border-indigo-200/70 dark:border-indigo-800">
+                                    <div class="text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-2">This one choice decides:</div>
+                                    <div class="flex flex-wrap gap-2">
+                                        <span class="px-2.5 py-1 rounded-full border border-indigo-300 bg-white dark:bg-slate-800 text-xs text-indigo-700 dark:text-indigo-300">Employee code series</span>
+                                        <span class="px-2.5 py-1 rounded-full border border-indigo-300 bg-white dark:bg-slate-800 text-xs text-indigo-700 dark:text-indigo-300">Department list</span>
+                                        <span class="px-2.5 py-1 rounded-full border border-indigo-300 bg-white dark:bg-slate-800 text-xs text-indigo-700 dark:text-indigo-300">PF / ESI / PT numbers</span>
+                                        <span class="px-2.5 py-1 rounded-full border border-indigo-300 bg-white dark:bg-slate-800 text-xs text-indigo-700 dark:text-indigo-300">Payroll and payslip</span>
+                                        <span class="px-2.5 py-1 rounded-full border border-indigo-300 bg-white dark:bg-slate-800 text-xs text-indigo-700 dark:text-indigo-300">Approvers</span>
+                                    </div>
+                                </div>
+                            </CardBox>
+
+                            <!-- Step 2: Basic Details -->
                             <CardBox>
-                                <h3 class="text-base font-bold mb-1">Basic Details</h3>
-                                <p class="text-xs text-gray-500 mb-4">Identity, personal info and lifecycle dates.</p>
-                                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                    <FormField label="Employee Code *" :error="form.errors.emp_code">
-                                        <FormControl v-model="form.emp_code" required placeholder="EMP-001" />
+                                <h3 class="text-base font-bold text-indigo-700 dark:text-indigo-300 mb-1">Step 2 · Basic details</h3>
+                                <p class="text-xs text-gray-500 mb-4">Employee code auto-suggests from selected Employer Company (editable), identity & lifecycle dates.</p>
+
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                    <FormField label="Employee code" required :error="form.errors.emp_code" :help="selectedCompany ? `Suggested series: ${selectedCompany.next_emp_code} (can edit)` : 'Select Employer Company in Step 1 to auto-suggest'">
+                                        <FormControl
+                                            v-model="form.emp_code"
+                                            required
+                                            placeholder="JT-0001"
+                                            @update:modelValue="onEmpCodeInput"
+                                        />
                                     </FormField>
-                                    <FormField label="First Name *" :error="form.errors.first_name">
-                                        <FormControl v-model="form.first_name" required />
+                                    <FormField label="First name" required :error="form.errors.first_name">
+                                        <FormControl v-model="form.first_name" required placeholder="Ramesh" />
                                     </FormField>
-                                    <FormField label="Last Name" :error="form.errors.last_name">
-                                        <FormControl v-model="form.last_name" />
+                                    <FormField label="Last name" :error="form.errors.last_name">
+                                        <FormControl v-model="form.last_name" placeholder="Kumar" />
                                     </FormField>
+                                    <FormField label="Join date" required :error="form.errors.date_of_joining">
+                                        <FormControl v-model="form.date_of_joining" type="date" required />
+                                    </FormField>
+                                </div>
+
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 border-t pt-4">
                                     <FormField label="Short Name" :error="form.errors.short_name">
                                         <FormControl v-model="form.short_name" />
                                     </FormField>
@@ -425,9 +596,6 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                     </FormField>
                                     <FormField label="Birth Date (DOB)" :error="form.errors.dob">
                                         <FormControl v-model="form.dob" type="date" />
-                                    </FormField>
-                                    <FormField label="Join Date *" :error="form.errors.date_of_joining">
-                                        <FormControl v-model="form.date_of_joining" type="date" required />
                                     </FormField>
                                     <FormField label="Confirmation Date" :error="form.errors.confirmation_date">
                                         <FormControl v-model="form.confirmation_date" type="date" />
@@ -456,10 +624,10 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                     <FormField label="Link SignageFlow Login" :error="form.errors.user_id">
                                         <FormControl v-model="form.user_id" :options="userOpts" />
                                     </FormField>
-                                    <FormField label="Employment Status *" :error="form.errors.employment_status">
+                                    <FormField label="Employment Status" required :error="form.errors.employment_status">
                                         <FormControl v-model="form.employment_status" :options="statusOpts" />
                                     </FormField>
-                                    <FormField label="Employee Type *" :error="form.errors.employment_type">
+                                    <FormField label="Employee Type" required :error="form.errors.employment_type">
                                         <FormControl v-model="form.employment_type" :options="typeOpts" />
                                     </FormField>
                                     <FormField label="Resignation Date" :error="form.errors.resignation_date">
@@ -474,25 +642,52 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                 </div>
                             </CardBox>
 
+                            <!-- Step 3: Placement in the Company -->
                             <CardBox>
-                                <h3 class="text-base font-bold mb-1">Organisation & Work Pattern</h3>
-                                <p class="text-xs text-gray-500 mb-4">Placement, working hours, currency and reporting manager.</p>
-                                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                    <FormField label="Company" :error="form.errors.company_id">
-                                        <FormControl v-model="form.company_id" :options="companyOpts" />
-                                    </FormField>
-                                    <FormField label="Department" :error="form.errors.department_id">
+                                <h3 class="text-base font-bold text-indigo-700 dark:text-indigo-300 mb-1">Step 3 · Placement in the company</h3>
+                                <p class="text-xs text-gray-500 mb-4">Department, work location, pay group, and reporting manager filter by the chosen Employer Company.</p>
+
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                    <FormField
+                                        label="Department"
+                                        required
+                                        :error="form.errors.department_id"
+                                        :help="selectedCompany ? `Shows ${selectedCompany.name} departments` : 'Choose Employer Company first'"
+                                    >
                                         <FormControl v-model="form.department_id" :options="deptOpts" />
                                     </FormField>
-                                    <FormField label="Section" :error="form.errors.section_id">
+                                    <FormField
+                                        label="Section"
+                                        :error="form.errors.section_id"
+                                        :help="selectedDept ? `Shows sections of ${selectedDept.name}` : 'Select Department first'"
+                                    >
                                         <FormControl v-model="form.section_id" :options="secOpts" />
                                     </FormField>
                                     <FormField label="Designation" :error="form.errors.designation_id">
                                         <FormControl v-model="form.designation_id" :options="desigOpts" />
                                     </FormField>
+                                    <FormField
+                                        label="Work location"
+                                        required
+                                        :error="form.errors.work_location_id"
+                                        help="Places like 14 No. or 7 No. go here, not in Department"
+                                    >
+                                        <FormControl v-model="form.work_location_id" :options="locOpts" />
+                                    </FormField>
                                     <FormField label="Category" :error="form.errors.category_id">
                                         <FormControl v-model="form.category_id" :options="catOpts" />
                                     </FormField>
+                                    <FormField
+                                        label="Pay group"
+                                        required
+                                        :error="form.errors.pay_group_id"
+                                        help="Cash-paid staff go in a pay group, not a company"
+                                    >
+                                        <FormControl v-model="form.pay_group_id" :options="payGroupOpts" />
+                                    </FormField>
+                                </div>
+
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 border-t pt-4">
                                     <FormField label="Extra Classification" :error="form.errors.extra_classification_id">
                                         <FormControl v-model="form.extra_classification_id" :options="extraClassOpts" />
                                     </FormField>
@@ -551,13 +746,13 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                     <FormField label="Rest Day" :error="form.errors.rest_day">
                                         <FormControl v-model="form.rest_day" :options="restDayOpts" />
                                     </FormField>
-                                    <FormField label="Primary Work Location" :error="form.errors.work_location_id">
+                                    <FormField label="Primary Work Location" required :error="form.errors.work_location_id" help="Synced with General tab Step 3">
                                         <FormControl v-model="form.work_location_id" :options="locOpts" />
                                     </FormField>
                                     <FormField label="Assigned Work Locations">
                                         <Multiselect
                                             v-model="form.assigned_locations"
-                                            :options="orgOptions.workLocations || []"
+                                            :options="assignedLocPool"
                                             :multiple="true"
                                             track-by="id"
                                             label="name"
@@ -565,7 +760,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                             select-label=""
                                         />
                                     </FormField>
-                                    <FormField label="Geofence Mode *" :error="form.errors.geofence_mode">
+                                    <FormField label="Geofence Mode" required :error="form.errors.geofence_mode">
                                         <FormControl v-model="form.geofence_mode" :options="geofenceOpts" />
                                     </FormField>
                                     <FormField label="Selfie Requirement" :error="form.errors.selfie_required" help="Inherit from Work Location, or force Enable/Disable">
@@ -575,7 +770,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                         <FormControl v-model="form.kiosk_pin" type="password" autocomplete="new-password" />
                                     </FormField>
                                     <FormField label="Mobile Attendance">
-                                        <FormCheckRadio type="switch" v-model="form.mobile_attendance_enabled" name="mobile_att" label="ON" prelabel="OFF" />
+                                        <FormCheckRadio type="switch" v-model="form.mobile_attendance_enabled" name="mobile_att" :input-value="true" label="ON" prelabel="OFF" />
                                     </FormField>
                                 </div>
                             </CardBox>
@@ -599,7 +794,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                         <template v-else-if="activeModule === 'leave'">
                             <CardBox>
                                 <h3 class="text-base font-bold mb-1">Leave & Attendance Approval Chain</h3>
-                                <p class="text-xs text-gray-500 mb-4">Multi-tier approvers for Leave, Regularization, and FWA requests.</p>
+                                <p class="text-xs text-gray-500 mb-4">Multi-tier approvers for Leave, Regularization, and FWA requests (filtered by Employer Company).</p>
                                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <FormField label="L1 Approver (First)" :error="form.errors.l1_approver_id">
                                         <FormControl v-model="form.l1_approver_id" :options="approverOpts" />
@@ -618,10 +813,10 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                         <template v-else-if="activeModule === 'payroll'">
                             <CardBox>
                                 <h3 class="text-base font-bold mb-1">Salary Structure Assignment (Optional)</h3>
-                                <p class="text-xs text-gray-500 mb-4">Optionally assign Pay Group & Monthly Gross right here; leave blank to configure later in Payroll Setup.</p>
+                                <p class="text-xs text-gray-500 mb-4">Pay Group syncs with General tab Step 3; enter Monthly Gross here to auto-create the initial Salary Structure.</p>
                                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                    <FormField label="Pay Group" :error="form.errors.salary_pay_group_id">
-                                        <FormControl v-model="form.salary_pay_group_id" :options="payGroupOpts" />
+                                    <FormField label="Pay Group" required :error="form.errors.pay_group_id" help="Synced with General tab Step 3">
+                                        <FormControl v-model="form.pay_group_id" :options="payGroupOpts" />
                                     </FormField>
                                     <FormField label="Effective From" :error="form.errors.salary_effective_from">
                                         <FormControl v-model="form.salary_effective_from" type="date" />
@@ -668,7 +863,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
 
                             <CardBox>
                                 <h3 class="text-base font-bold mb-1">India Statutory & Tax Identity</h3>
-                                <p class="text-xs text-gray-500 mb-4">PAN, UAN, ESIC, PT state, and statutory applicability.</p>
+                                <p class="text-xs text-gray-500 mb-4">PAN, UAN, ESIC, PT state (auto-defaults from Company State), and statutory applicability.</p>
                                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <FormField label="PAN Number" :error="form.errors.pan_number">
                                         <FormControl v-model="form.pan_number" placeholder="ABCDE1234F" />
@@ -686,14 +881,14 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                         <FormControl v-model="form.tax_regime" :options="taxRegimeOpts" />
                                     </FormField>
                                     <FormField label="PAN Linked with Aadhaar">
-                                        <FormCheckRadio type="switch" v-model="form.pan_linked_aadhaar" name="pan_aadhaar" label="Yes" prelabel="No" />
+                                        <FormCheckRadio type="switch" v-model="form.pan_linked_aadhaar" name="pan_aadhaar" :input-value="true" label="Yes" prelabel="No" />
                                     </FormField>
                                 </div>
                                 <div class="flex flex-wrap gap-6 pt-4 border-t mt-4">
-                                    <FormCheckRadio type="switch" v-model="form.epf_enabled" name="epf_enabled" label="EPF Enabled" />
-                                    <FormCheckRadio type="switch" v-model="form.esic_enabled" name="esic_enabled" label="ESIC Enabled" />
-                                    <FormCheckRadio type="switch" v-model="form.pt_enabled" name="pt_enabled" label="PT Enabled" />
-                                    <FormCheckRadio type="switch" v-model="form.lwf_enabled" name="lwf_enabled" label="LWF Enabled" />
+                                    <FormCheckRadio type="switch" v-model="form.epf_enabled" name="epf_enabled" :input-value="true" label="EPF Enabled" />
+                                    <FormCheckRadio type="switch" v-model="form.esic_enabled" name="esic_enabled" :input-value="true" label="ESIC Enabled" />
+                                    <FormCheckRadio type="switch" v-model="form.pt_enabled" name="pt_enabled" :input-value="true" label="PT Enabled" />
+                                    <FormCheckRadio type="switch" v-model="form.lwf_enabled" name="lwf_enabled" :input-value="true" label="LWF Enabled" />
                                 </div>
                             </CardBox>
                         </template>
@@ -834,7 +1029,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                     </div>
                 </div>
 
-                <!-- Sticky Footer Bar (DigiSME Style) -->
+                <!-- Sticky Footer Bar -->
                 <div class="fixed bottom-0 right-0 left-0 lg:left-60 bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-700 px-6 py-3 flex items-center justify-end gap-3 z-30 shadow-lg">
                     <Link :href="route('hrms.employees.index')">
                         <BaseButton label="Cancel" color="danger" outline small />
@@ -843,7 +1038,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                         type="submit"
                         color="info"
                         small
-                        :label="isEdit ? 'Update Employee' : 'Save Employee'"
+                        :label="isEdit ? 'Update Employee' : 'Save employee'"
                         :disabled="form.processing || bankAccountMismatch"
                     />
                 </div>

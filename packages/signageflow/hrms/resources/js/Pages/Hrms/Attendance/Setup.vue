@@ -28,6 +28,7 @@ const msgType = computed(() => usePage().props.flash.msg_type ?? "warning");
 const props = defineProps({
     tab: String,
     records: Object,
+    companies: Array,
     hostLocations: Array,
     workLocations: Array,
     shifts: Array,
@@ -48,6 +49,10 @@ const toOpt = (items, labelFn = (x) => x.name) => [
     { id: "", label: "-- Select --" },
     ...(items || []).map((x) => ({ id: x.id, label: labelFn(x) })),
 ];
+const companyOpts = computed(() => [
+    { id: "", label: "-- Shared / All Companies --" },
+    ...(props.companies || []).map((c) => ({ id: c.id, label: c.name })),
+]);
 const hostLocOpts = computed(() => toOpt(props.hostLocations));
 const workLocOpts = computed(() => toOpt(props.workLocations));
 const shiftOpts = computed(() => toOpt(props.shifts));
@@ -73,6 +78,7 @@ const shiftForm = useForm({
 });
 
 const locForm = useForm({
+    company_id: findOpt(companyOpts.value, ""),
     code: "", name: "", host_location_id: findOpt(hostLocOpts.value, ""),
     latitude: "", longitude: "", radius_meters: 150,
     geofence_mode: geofenceOpts[0], require_selfie: false, address: "", is_active: true,
@@ -96,7 +102,7 @@ const allowanceForm = useForm({
 const openCreateModal = () => {
     editingId.value = null;
     shiftForm.reset(); shiftForm.clearErrors();
-    locForm.reset(); locForm.clearErrors(); locForm.host_location_id = findOpt(hostLocOpts.value, ""); locForm.geofence_mode = geofenceOpts[0];
+    locForm.reset(); locForm.clearErrors(); locForm.company_id = findOpt(companyOpts.value, ""); locForm.host_location_id = findOpt(hostLocOpts.value, ""); locForm.geofence_mode = geofenceOpts[0];
     kioskForm.reset(); kioskForm.clearErrors(); kioskForm.work_location_id = findOpt(workLocOpts.value, "");
     rosterForm.reset(); rosterForm.clearErrors(); rosterForm.employee_id = findOpt(empOpts.value, ""); rosterForm.shift_id = findOpt(shiftOpts.value, "");
     allowanceForm.reset(); allowanceForm.clearErrors();
@@ -120,6 +126,7 @@ const openEditModal = (row) => {
         });
     } else if (props.tab === "locations") {
         Object.assign(locForm, {
+            company_id: findOpt(companyOpts.value, row.company_id ?? ""),
             code: row.code, name: row.name,
             host_location_id: findOpt(hostLocOpts.value, row.host_location_id ?? ""),
             latitude: row.latitude ?? "", longitude: row.longitude ?? "",
@@ -164,7 +171,7 @@ const submitForm = () => {
             ? shiftForm.put(route("hrms.attendance.shifts.update", editingId.value), opts)
             : shiftForm.post(route("hrms.attendance.shifts.store"), opts);
     } else if (props.tab === "locations") {
-        const tf = locForm.transform((d) => ({ ...d, host_location_id: unwrap(d.host_location_id), geofence_mode: unwrap(d.geofence_mode) }));
+        const tf = locForm.transform((d) => ({ ...d, company_id: unwrap(d.company_id), host_location_id: unwrap(d.host_location_id), geofence_mode: unwrap(d.geofence_mode) }));
         editingId.value
             ? tf.put(route("hrms.attendance.workLocations.update", editingId.value), opts)
             : tf.post(route("hrms.attendance.workLocations.store"), opts);
@@ -253,7 +260,7 @@ const switchTab = (key) => router.get(route("hrms.attendance.setup"), { tab: key
             </div>
 
             <CardBox has-table>
-                <Table :resource="records" :resourceNeo="resourceNeo">
+                <Table :key="tab" :resource="records" :resourceNeo="resourceNeo">
                     <template #cell(start_time)="{ item: r }">
                         <span>{{ r.start_time?.slice(0, 5) }} - {{ r.end_time?.slice(0, 5) }}</span>
                     </template>
@@ -330,11 +337,12 @@ const switchTab = (key) => router.get(route("hrms.attendance.setup"), { tab: key
                     <FormField label="Grace Out (m)"><FormControl v-model="shiftForm.grace_out_minutes" type="number" /></FormField>
                     <FormField label="OT Mult"><FormControl v-model="shiftForm.ot_multiplier" type="number" step="0.1" /></FormField>
                 </div>
-                <FormField label="Overnight Shift"><FormCheckRadio type="switch" v-model="shiftForm.is_overnight" name="is_overnight" label="Yes" prelabel="No" /></FormField>
-                <FormField label="Active"><FormCheckRadio type="switch" v-model="shiftForm.is_active" name="shift_active" label="ON" prelabel="OFF" /></FormField>
+                <FormField label="Overnight Shift"><FormCheckRadio type="switch" v-model="shiftForm.is_overnight" name="is_overnight" :input-value="true" label="Yes" prelabel="No" /></FormField>
+                <FormField label="Active"><FormCheckRadio type="switch" v-model="shiftForm.is_active" name="shift_active" :input-value="true" label="ON" prelabel="OFF" /></FormField>
             </form>
 
             <form v-else-if="tab === 'locations'" @submit.prevent="submitForm" class="space-y-3">
+                <FormField label="Company" :error="locForm.errors.company_id"><FormControl v-model="locForm.company_id" :options="companyOpts" /></FormField>
                 <FormField label="Code" :error="locForm.errors.code"><FormControl v-model="locForm.code" required /></FormField>
                 <FormField label="Name" :error="locForm.errors.name"><FormControl v-model="locForm.name" required /></FormField>
                 <FormField label="SignageFlow Location"><FormControl v-model="locForm.host_location_id" :options="hostLocOpts" /></FormField>
@@ -346,15 +354,15 @@ const switchTab = (key) => router.get(route("hrms.attendance.setup"), { tab: key
                     <FormField label="Radius (m)"><FormControl v-model="locForm.radius_meters" type="number" /></FormField>
                     <FormField label="Geofence Mode"><FormControl v-model="locForm.geofence_mode" :options="geofenceOpts" /></FormField>
                 </div>
-                <FormField label="Require Selfie"><FormCheckRadio type="switch" v-model="locForm.require_selfie" name="require_selfie" label="Yes" prelabel="No" /></FormField>
+                <FormField label="Require Selfie"><FormCheckRadio type="switch" v-model="locForm.require_selfie" name="require_selfie" :input-value="true" label="Yes" prelabel="No" /></FormField>
             </form>
 
             <form v-else-if="tab === 'kiosks'" @submit.prevent="submitForm" class="space-y-3">
                 <FormField label="Code" :error="kioskForm.errors.code"><FormControl v-model="kioskForm.code" required /></FormField>
                 <FormField label="Name" :error="kioskForm.errors.name"><FormControl v-model="kioskForm.name" required /></FormField>
                 <FormField label="Work Location"><FormControl v-model="kioskForm.work_location_id" :options="workLocOpts" /></FormField>
-                <FormField label="Allow PIN"><FormCheckRadio type="switch" v-model="kioskForm.allow_pin" name="allow_pin" label="Yes" prelabel="No" /></FormField>
-                <FormField label="Allow QR"><FormCheckRadio type="switch" v-model="kioskForm.allow_qr" name="allow_qr" label="Yes" prelabel="No" /></FormField>
+                <FormField label="Allow PIN"><FormCheckRadio type="switch" v-model="kioskForm.allow_pin" name="allow_pin" :input-value="true" label="Yes" prelabel="No" /></FormField>
+                <FormField label="Allow QR"><FormCheckRadio type="switch" v-model="kioskForm.allow_qr" name="allow_qr" :input-value="true" label="Yes" prelabel="No" /></FormField>
             </form>
 
             <form v-else-if="tab === 'rosters'" @submit.prevent="submitForm" class="space-y-3">

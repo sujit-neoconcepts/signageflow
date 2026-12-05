@@ -24,11 +24,15 @@ use SignageFlow\Hrms\Http\Controllers\Web\Payroll\PayRunController;
 
 // Shared Core & Org Hierarchy
 Route::get('org-hierarchy', [OrgHierarchyController::class, 'index'])->name('org.index');
+Route::get('org-hierarchy/company/{company}/media/{type}', [OrgHierarchyController::class, 'companyMedia'])
+    ->whereIn('type', ['logo', 'signature'])
+    ->name('org.company.media');
 Route::post('org-hierarchy/{type}', [OrgHierarchyController::class, 'store'])->name('org.store');
 Route::put('org-hierarchy/{type}/{id}', [OrgHierarchyController::class, 'update'])->name('org.update');
 Route::delete('org-hierarchy/{type}/{id}', [OrgHierarchyController::class, 'destroy'])->name('org.destroy');
 
 // Employee Master
+Route::get('employees/next-code', [EmployeeController::class, 'nextCode'])->name('employees.nextCode');
 Route::get('employees/validation', [EmployeeController::class, 'validation'])->name('employees.validation');
 Route::get('employees/import', [EmployeeController::class, 'importView'])->name('employees.import');
 Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');
@@ -125,6 +129,9 @@ Route::prefix('payroll')->name('payroll.')->group(function () {
     Route::post('setup/pay-groups', [PayrollSetupController::class, 'storePayGroup'])->name('setup.payGroups.store');
     Route::put('setup/pay-groups/{payGroup}', [PayrollSetupController::class, 'updatePayGroup'])->name('setup.payGroups.update');
     Route::delete('setup/pay-groups/{payGroup}', [PayrollSetupController::class, 'destroyPayGroup'])->name('setup.payGroups.destroy');
+    Route::post('setup/bank-accounts', [PayrollSetupController::class, 'storeBankAccount'])->name('setup.bankAccounts.store');
+    Route::put('setup/bank-accounts/{bankAccount}', [PayrollSetupController::class, 'updateBankAccount'])->name('setup.bankAccounts.update');
+    Route::delete('setup/bank-accounts/{bankAccount}', [PayrollSetupController::class, 'destroyBankAccount'])->name('setup.bankAccounts.destroy');
     Route::post('setup/statutory', [PayrollSetupController::class, 'saveStatutory'])->name('setup.statutory.save');
     Route::post('setup/structures', [PayrollSetupController::class, 'storeStructure'])->name('setup.structures.store');
     Route::post('setup/revisions', [PayrollSetupController::class, 'storeRevision'])->name('setup.revisions.store');

@@ -10,6 +10,7 @@ use Illuminate\Validation\ValidationException;
 use SignageFlow\Hrms\Models\AttendanceAllowanceEntry;
 use SignageFlow\Hrms\Models\AttendanceDay;
 use SignageFlow\Hrms\Models\Claim;
+use SignageFlow\Hrms\Models\Company;
 use SignageFlow\Hrms\Models\LoanInstallment;
 use SignageFlow\Hrms\Models\PayGroup;
 use SignageFlow\Hrms\Models\PayRun;
@@ -26,7 +27,9 @@ class PayRunProcessingService
 
     public function createAndInitialize(array $payload): PayRun
     {
-        $payGroup = PayGroup::findOrFail($payload['pay_group_id']);
+        $payGroup = PayGroup::with('company')->findOrFail($payload['pay_group_id']);
+        $this->assertCompaniesReadyForPayroll($payGroup);
+
         $start = Carbon::parse($payload['period_start'])->startOfDay();
         $end = Carbon::parse($payload['period_end'])->endOfDay();
         $fy = FinancialYearHelper::forDate($start);
@@ -76,6 +79,11 @@ class PayRunProcessingService
     {
         if ($payRun->stage !== 'initialized') {
             throw ValidationException::withMessages(['stage' => 'Only initialized PayRuns can be recalculated.']);
+        }
+
+        if ($payRun->payGroup) {
+            $payRun->payGroup->loadMissing('company');
+            $this->assertCompaniesReadyForPayroll($payRun->payGroup);
         }
 
         if ($syncOverride !== null) {
@@ -401,7 +409,7 @@ class PayRunProcessingService
 
         $disk = config('hrms.storage_disk', 'local');
 
-        foreach ($payRun->items()->with(['employee.department', 'employee.designation', 'payRun.payGroup'])->get() as $item) {
+        foreach ($payRun->items()->with(['employee.company.salaryBankAccount', 'employee.department', 'employee.designation', 'payRun.payGroup.company'])->get() as $item) {
             $emp = $item->employee;
             $pdf = Pdf::loadView('hrms::pdf.payslip', ['item' => $item, 'payRun' => $payRun, 'employee' => $emp]);
             $path = "hrms/payslips/{$payRun->run_code}/{$emp->emp_code}.pdf";
@@ -425,5 +433,42 @@ class PayRunProcessingService
         ]);
 
         return $payRun->fresh();
+    }
+
+    /**
+     * Refuse to start/re-initialize a PayRun until the owning Company (or companies of employees
+     * in this Pay Group) has PAN, TAN, Authorised Signatory Name and Signatory Designation filled.
+     */
+    public function assertCompaniesReadyForPayroll(PayGroup $payGroup): void
+    {
+        $companies = collect();
+        if ($payGroup->company) {
+            $companies->push($payGroup->company);
+        }
+
+        $empCompanyIds = SalaryStructure::where('hrms_salary_structures.pay_group_id', $payGroup->id)
+            ->where('hrms_salary_structures.is_active', true)
+            ->join('hrms_employees', 'hrms_salary_structures.employee_id', '=', 'hrms_employees.id')
+            ->whereNotNull('hrms_employees.company_id')
+            ->distinct()
+            ->pluck('hrms_employees.company_id');
+
+        if ($empCompanyIds->isNotEmpty()) {
+            $companies = $companies->merge(Company::whereIn('id', $empCompanyIds)->get());
+        }
+
+        $errors = [];
+        foreach ($companies->unique('id') as $company) {
+            $missing = $company->missingPayrollFields();
+            if (! empty($missing)) {
+                $errors[] = "{$company->name} is missing: ".implode(', ', $missing).'.';
+            }
+        }
+
+        if (! empty($errors)) {
+            throw ValidationException::withMessages([
+                'pay_group_id' => 'Cannot start PayRun until company statutory/signatory details are completed. '.implode(' ', $errors),
+            ]);
+        }
     }
 }

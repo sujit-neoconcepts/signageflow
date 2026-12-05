@@ -295,10 +295,10 @@ const switchTab = (key) => router.get(route("hrms.leave.setup"), { tab: key }, {
                     <FormField label="Gender Restriction"><FormControl v-model="ltForm.gender_restriction" :options="genderOpts" /></FormField>
                 </div>
                 <div class="grid grid-cols-2 gap-3">
-                    <FormField label="Paid Leave"><FormCheckRadio type="switch" v-model="ltForm.is_paid" name="is_paid" label="Paid" prelabel="Unpaid" /></FormField>
-                    <FormField label="Allow Half Day"><FormCheckRadio type="switch" v-model="ltForm.allow_half_day" name="allow_half" label="Yes" prelabel="No" /></FormField>
+                    <FormField label="Paid Leave"><FormCheckRadio type="switch" v-model="ltForm.is_paid" name="is_paid" :input-value="true" label="Paid" prelabel="Unpaid" /></FormField>
+                    <FormField label="Allow Half Day"><FormCheckRadio type="switch" v-model="ltForm.allow_half_day" name="allow_half" :input-value="true" label="Yes" prelabel="No" /></FormField>
                 </div>
-                <FormField label="Active"><FormCheckRadio type="switch" v-model="ltForm.is_active" name="lt_active" label="ON" prelabel="OFF" /></FormField>
+                <FormField label="Active"><FormCheckRadio type="switch" v-model="ltForm.is_active" name="lt_active" :input-value="true" label="ON" prelabel="OFF" /></FormField>
             </form>
 
             <form v-else-if="tab === 'fwa_policies'" @submit.prevent="submitForm" class="space-y-3">
@@ -308,7 +308,7 @@ const switchTab = (key) => router.get(route("hrms.leave.setup"), { tab: key }, {
                     <FormField label="Mode"><FormControl v-model="fwaForm.mode" :options="fwaModeOpts" /></FormField>
                     <FormField label="Max Days / Month"><FormControl v-model="fwaForm.max_days_per_month" type="number" /></FormField>
                 </div>
-                <FormField label="Active"><FormCheckRadio type="switch" v-model="fwaForm.is_active" name="fwa_active" label="ON" prelabel="OFF" /></FormField>
+                <FormField label="Active"><FormCheckRadio type="switch" v-model="fwaForm.is_active" name="fwa_active" :input-value="true" label="ON" prelabel="OFF" /></FormField>
             </form>
 
             <form v-else-if="tab === 'calendar_controls'" @submit.prevent="submitForm" class="space-y-3">

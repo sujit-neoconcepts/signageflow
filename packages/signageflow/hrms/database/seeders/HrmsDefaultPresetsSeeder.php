@@ -155,6 +155,13 @@ class HrmsDefaultPresetsSeeder extends Seeder
                         ['min' => 0, 'max' => 24999, 'tax' => 0],
                         ['min' => 25000, 'max' => 9999999, 'tax' => 200],
                     ],
+                    'WB' => [
+                        ['min' => 0, 'max' => 10000, 'tax' => 0],
+                        ['min' => 10001, 'max' => 15000, 'tax' => 110],
+                        ['min' => 15001, 'max' => 25000, 'tax' => 130],
+                        ['min' => 25001, 'max' => 40000, 'tax' => 150],
+                        ['min' => 40001, 'max' => 9999999, 'tax' => 200],
+                    ],
                 ],
                 'lwf_rules' => [
                     'MH' => ['employee' => 25, 'employer' => 75, 'months' => [6, 12]],

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -22,6 +23,7 @@ use SignageFlow\Hrms\Models\Designation;
 use SignageFlow\Hrms\Models\Employee;
 use SignageFlow\Hrms\Models\ExtraClassification;
 use SignageFlow\Hrms\Models\PayGroup;
+use SignageFlow\Hrms\Models\PayRunItem;
 use SignageFlow\Hrms\Models\SalaryComponent;
 use SignageFlow\Hrms\Models\SalaryStructure;
 use SignageFlow\Hrms\Models\SalaryStructureItem;
@@ -29,6 +31,7 @@ use SignageFlow\Hrms\Models\Section;
 use SignageFlow\Hrms\Models\Shift;
 use SignageFlow\Hrms\Models\WorkLocation;
 use SignageFlow\Hrms\Services\SalaryFormulaService;
+use SignageFlow\Hrms\Support\IndianStates;
 use Spatie\QueryBuilder\AllowedFilter;
 use Spatie\QueryBuilder\AllowedSort;
 use Spatie\QueryBuilder\QueryBuilder;
@@ -45,7 +48,7 @@ class EmployeeController extends Controller
     public function __construct()
     {
         $this->middleware('can:hrmsEmployee_list')->only(['index', 'validation', 'avatar']);
-        $this->middleware('can:hrmsEmployee_create')->only(['create', 'store']);
+        $this->middleware('can:hrmsEmployee_create')->only(['create', 'store', 'nextCode']);
         $this->middleware('can:hrmsEmployee_edit')->only(['edit', 'update']);
         $this->middleware('can:hrmsEmployee_delete')->only(['destroy']);
         $this->middleware('can:hrmsEmployee_bulkUpdate')->only(['bulkUpdate']);
@@ -56,6 +59,7 @@ class EmployeeController extends Controller
     public function index(Request $request)
     {
         $query = Employee::query()
+            ->leftJoin('hrms_companies', 'hrms_employees.company_id', '=', 'hrms_companies.id')
             ->leftJoin('hrms_departments', 'hrms_employees.department_id', '=', 'hrms_departments.id')
             ->leftJoin('hrms_designations', 'hrms_employees.designation_id', '=', 'hrms_designations.id')
             ->leftJoin('hrms_shifts', 'hrms_employees.default_shift_id', '=', 'hrms_shifts.id')
@@ -63,6 +67,7 @@ class EmployeeController extends Controller
             ->leftJoin('users', 'hrms_employees.user_id', '=', 'users.id')
             ->select([
                 'hrms_employees.*',
+                'hrms_companies.name as company_name',
                 'hrms_departments.name as department_name',
                 'hrms_designations.name as designation_name',
                 'hrms_shifts.code as shift_code',
@@ -77,6 +82,7 @@ class EmployeeController extends Controller
                         ->orWhere('hrms_employees.full_name', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_employees.phone', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_employees.official_email', 'LIKE', "%{$value}%")
+                        ->orWhere('hrms_companies.name', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_departments.name', 'LIKE', "%{$value}%");
                 });
             });
@@ -91,6 +97,7 @@ class EmployeeController extends Controller
                 'full_name',
                 'phone',
                 'employment_status',
+                AllowedSort::field('company_name', 'hrms_companies.name'),
                 AllowedSort::field('department_name', 'hrms_departments.name'),
                 AllowedSort::field('designation_name', 'hrms_designations.name'),
                 AllowedSort::field('shift_code', 'hrms_shifts.code'),
@@ -99,6 +106,7 @@ class EmployeeController extends Controller
             ->allowedFilters([
                 'emp_code',
                 'full_name',
+                AllowedFilter::exact('company_id', 'hrms_employees.company_id'),
                 AllowedFilter::exact('department_id', 'hrms_employees.department_id'),
                 AllowedFilter::exact('designation_id', 'hrms_employees.designation_id'),
                 AllowedFilter::exact('default_shift_id', 'hrms_employees.default_shift_id'),
@@ -113,6 +121,7 @@ class EmployeeController extends Controller
             $this->resourceNeo['bulkActions']['csvExport'] = [];
         }
 
+        $companies = Company::where('is_active', true)->orderBy('name')->pluck('name', 'id')->toArray();
         $departments = Department::where('is_active', true)->orderBy('name')->pluck('name', 'id')->toArray();
         $designations = Designation::where('is_active', true)->orderBy('name')->pluck('name', 'id')->toArray();
         $shifts = Shift::where('is_active', true)->orderBy('name')->pluck('name', 'id')->toArray();
@@ -129,10 +138,11 @@ class EmployeeController extends Controller
             'employees' => $employees,
             'resourceNeo' => $this->resourceNeo,
             'orgOptions' => $this->orgOptions(),
-        ])->table(function (InertiaTable $table) use ($departments, $designations, $shifts, $locations, $statuses) {
+        ])->table(function (InertiaTable $table) use ($companies, $departments, $designations, $shifts, $locations, $statuses) {
             $table->withGlobalSearch()
                 ->column('emp_code', 'Emp Code', searchable: true, sortable: true)
                 ->column('full_name', 'Name', searchable: true, sortable: true)
+                ->column('company_name', 'Company', searchable: false, sortable: true)
                 ->column('department_name', 'Department', searchable: false, sortable: true)
                 ->column('designation_name', 'Designation', searchable: false, sortable: true)
                 ->column('shift_code', 'Shift', searchable: false, sortable: true)
@@ -140,6 +150,7 @@ class EmployeeController extends Controller
                 ->column('user_email', 'User Login', searchable: false, sortable: false)
                 ->column('employment_status', 'Status', searchable: false, sortable: true)
                 ->column(label: 'Actions')
+                ->selectFilter(key: 'company_id', label: 'Company', options: $companies, noFilterOptionLabel: 'All')
                 ->selectFilter(key: 'department_id', label: 'Department', options: $departments, noFilterOptionLabel: 'All')
                 ->selectFilter(key: 'designation_id', label: 'Designation', options: $designations, noFilterOptionLabel: 'All')
                 ->selectFilter(key: 'default_shift_id', label: 'Shift', options: $shifts, noFilterOptionLabel: 'All')
@@ -149,12 +160,24 @@ class EmployeeController extends Controller
         });
     }
 
+    public function nextCode(Request $request)
+    {
+        $companyId = $request->integer('company_id');
+        if (! $companyId) {
+            return response()->json(['next_emp_code' => 'EMP-0001']);
+        }
+        $company = Company::findOrFail($companyId);
+
+        return response()->json(['next_emp_code' => $this->suggestNextEmpCode($company)]);
+    }
+
     public function create()
     {
         return Inertia::render('Hrms/Core/EmployeeForm', [
             'employee' => null,
             'activeSalaryStructure' => null,
             'avatarUrl' => null,
+            'isCompanyLocked' => false,
             'orgOptions' => $this->orgOptions(),
             'hostUsers' => $this->availableHostUsers(),
         ]);
@@ -186,23 +209,32 @@ class EmployeeController extends Controller
     public function edit(Employee $employee)
     {
         $employee->load('assignedWorkLocations:id,name');
+        $activeStructure = $employee->activeSalaryStructure()->first(['id', 'pay_group_id', 'monthly_gross', 'basic_salary', 'monthly_ctc', 'effective_from']);
+
+        if (! $employee->pay_group_id && $activeStructure?->pay_group_id) {
+            $employee->setAttribute('pay_group_id', $activeStructure->pay_group_id);
+        }
+
         $disk = config('hrms.storage_disk', 'local');
         $avatarUrl = $employee->avatar_path && Storage::disk($disk)->exists($employee->avatar_path)
             ? route('hrms.employees.avatar', $employee->id)
             : null;
 
+        $isCompanyLocked = PayRunItem::where('employee_id', $employee->id)->exists();
+
         return Inertia::render('Hrms/Core/EmployeeForm', [
             'employee' => $employee,
-            'activeSalaryStructure' => $employee->activeSalaryStructure()->first(['id', 'pay_group_id', 'monthly_gross', 'basic_salary', 'monthly_ctc', 'effective_from']),
+            'activeSalaryStructure' => $activeStructure,
             'avatarUrl' => $avatarUrl,
-            'orgOptions' => $this->orgOptions(),
+            'isCompanyLocked' => $isCompanyLocked,
+            'orgOptions' => $this->orgOptions($employee),
             'hostUsers' => $this->availableHostUsers($employee->user_id),
         ]);
     }
 
     public function update(Request $request, Employee $employee, SalaryFormulaService $formula)
     {
-        $data = $this->validateEmployee($request, $employee->id);
+        $data = $this->validateEmployee($request, $employee);
         $empData = $this->prepareEmployeeData($data, $request, $employee);
 
         DB::transaction(function () use ($employee, $empData, $request, $formula) {
@@ -266,11 +298,20 @@ class EmployeeController extends Controller
     {
         $issues = Employee::active()->get()->map(function (Employee $emp) {
             $warnings = [];
+            if (! $emp->company_id) {
+                $warnings[] = 'Missing Employer Company';
+            }
+            if (! $emp->department_id) {
+                $warnings[] = 'Missing Department';
+            }
             if (! $emp->default_shift_id) {
                 $warnings[] = 'Missing Default Shift';
             }
             if (! $emp->work_location_id) {
                 $warnings[] = 'Missing Work Location';
+            }
+            if (! $emp->pay_group_id) {
+                $warnings[] = 'Missing Pay Group';
             }
             if (! $emp->l1_approver_id) {
                 $warnings[] = 'Missing L1 Approver';
@@ -324,12 +365,17 @@ class EmployeeController extends Controller
                 $deptId = ! empty($row['E']) ? Department::where('code', trim((string) $row['E']))->value('id') : null;
                 $desigId = ! empty($row['F']) ? Designation::where('code', trim((string) $row['F']))->value('id') : null;
                 $shiftId = ! empty($row['G']) ? Shift::where('code', trim((string) $row['G']))->value('id') : null;
+                $companyId = ! empty($row['K']) ? Company::where('code', strtoupper(trim((string) $row['K'])))->value('id') : null;
+                if (! $companyId && $deptId) {
+                    $companyId = Department::where('id', $deptId)->value('company_id');
+                }
 
                 $payload = [
                     'first_name' => $firstName,
                     'last_name' => trim((string) ($row['C'] ?? '')) ?: null,
                     'full_name' => trim($firstName.' '.trim((string) ($row['C'] ?? ''))),
                     'date_of_joining' => ! empty($row['D']) ? date('Y-m-d', strtotime((string) $row['D'])) : now()->toDateString(),
+                    'company_id' => $companyId,
                     'department_id' => $deptId,
                     'designation_id' => $desigId,
                     'default_shift_id' => $shiftId,
@@ -340,6 +386,9 @@ class EmployeeController extends Controller
 
                 $existing = Employee::where('emp_code', $empCode)->first();
                 if ($existing) {
+                    if ($existing->payRunItems()->exists()) {
+                        unset($payload['company_id']);
+                    }
                     $existing->update($payload);
                     $updated++;
                 } else {
@@ -360,25 +409,27 @@ class EmployeeController extends Controller
 
     public function export(Request $request)
     {
-        $employees = Employee::with(['department', 'designation', 'defaultShift', 'workLocation'])
+        $employees = Employee::with(['company', 'department', 'designation', 'defaultShift', 'workLocation', 'payGroup'])
             ->filterByOrg($request->all())
             ->orderBy('emp_code')
             ->get();
 
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
-        $sheet->fromArray(['Emp Code', 'Full Name', 'Status', 'Department', 'Designation', 'Shift', 'Work Location', 'Email', 'Phone', 'DOJ'], null, 'A1');
+        $sheet->fromArray(['Emp Code', 'Full Name', 'Company', 'Status', 'Department', 'Designation', 'Shift', 'Work Location', 'Pay Group', 'Email', 'Phone', 'DOJ'], null, 'A1');
 
         $rowNum = 2;
         foreach ($employees as $emp) {
             $sheet->fromArray([
                 $emp->emp_code,
                 $emp->full_name,
+                $emp->company?->name,
                 $emp->employment_status,
                 $emp->department?->name,
                 $emp->designation?->name,
                 $emp->defaultShift?->name,
                 $emp->workLocation?->name,
+                $emp->payGroup?->name,
                 $emp->official_email,
                 $emp->phone,
                 $emp->date_of_joining?->format('Y-m-d'),
@@ -390,19 +441,65 @@ class EmployeeController extends Controller
         }, 'hrms-employees-'.now()->format('Ymd').'.xlsx');
     }
 
-    protected function orgOptions(): array
+    protected function suggestNextEmpCode(Company $company): string
     {
+        $prefix = strtoupper(trim($company->code)).'-';
+        $existingCodes = Employee::where('emp_code', 'LIKE', $prefix.'%')->pluck('emp_code');
+
+        $max = 0;
+        $pattern = '/^'.preg_quote($prefix, '/').'(\d+)$/i';
+        foreach ($existingCodes as $code) {
+            if (preg_match($pattern, (string) $code, $matches)) {
+                $num = (int) $matches[1];
+                if ($num > $max) {
+                    $max = $num;
+                }
+            }
+        }
+
+        return $prefix.str_pad((string) ($max + 1), 4, '0', STR_PAD_LEFT);
+    }
+
+    protected function orgOptions(?Employee $editingEmployee = null): array
+    {
+        $employerCompanies = Company::where('is_active', true)
+            ->where('is_employer', true)
+            ->orderBy('name')
+            ->get();
+
+        if ($editingEmployee?->company_id && ! $employerCompanies->contains('id', $editingEmployee->company_id)) {
+            $currentCompany = Company::find($editingEmployee->company_id);
+            if ($currentCompany) {
+                $employerCompanies->push($currentCompany);
+            }
+        }
+
+        $companiesPayload = $employerCompanies->map(fn (Company $c) => [
+            'id' => $c->id,
+            'code' => $c->code,
+            'name' => $c->name,
+            'legal_name' => $c->legal_name,
+            'state_code' => $c->state_code,
+            'pt_state_code' => IndianStates::gstCodeToPtCode($c->state_code),
+            'is_employer' => (bool) $c->is_employer,
+            'next_emp_code' => $this->suggestNextEmpCode($c),
+        ])->values();
+
         return [
-            'companies' => Company::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'companies' => $companiesPayload,
             'departments' => Department::where('is_active', true)->orderBy('name')->get(['id', 'name', 'company_id']),
             'sections' => Section::where('is_active', true)->orderBy('name')->get(['id', 'name', 'department_id']),
             'designations' => Designation::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'categories' => Category::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'extraClassifications' => ExtraClassification::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'shifts' => Shift::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
-            'workLocations' => WorkLocation::where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']),
-            'approvers' => Employee::active()->orderBy('full_name')->get(['id', 'emp_code', 'full_name']),
-            'payGroups' => PayGroup::where('is_active', true)->orderBy('name')->get(['id', 'name', 'pay_frequency']),
+            'workLocations' => WorkLocation::where('is_active', true)->orderBy('name')->get(['id', 'name', 'code', 'company_id']),
+            'approvers' => Employee::active()->orderBy('full_name')->get(['id', 'emp_code', 'full_name', 'company_id']),
+            'payGroups' => PayGroup::where('is_active', true)->orderBy('name')->get(['id', 'name', 'pay_frequency', 'company_id']),
+            'ptStates' => array_map(fn (array $s) => [
+                'id' => $s['alpha_code'],
+                'label' => "{$s['name']} ({$s['alpha_code']})",
+            ], IndianStates::LIST),
         ];
     }
 
@@ -416,9 +513,12 @@ class EmployeeController extends Controller
         return $userClass::whereNotIn('id', $linkedIds)->orderBy('name')->get(['id', 'name', 'email']);
     }
 
-    protected function validateEmployee(Request $request, ?int $ignoreId = null): array
+    protected function validateEmployee(Request $request, ?Employee $existing = null): array
     {
-        return $request->validate([
+        $ignoreId = $existing?->id;
+
+        $validator = Validator::make($request->all(), [
+            'company_id' => 'required|integer|exists:hrms_companies,id',
             'emp_code' => 'required|string|max:40|unique:hrms_employees,emp_code'.($ignoreId ? ','.$ignoreId : ''),
             'user_id' => 'nullable|integer|exists:users,id|unique:hrms_employees,user_id'.($ignoreId ? ','.$ignoreId : ''),
             'first_name' => 'required|string|max:120',
@@ -429,8 +529,7 @@ class EmployeeController extends Controller
             'date_of_exit' => 'nullable|date',
             'employment_status' => 'required|in:active,probation,notice,resigned,terminated',
             'employment_type' => 'required|in:permanent,contract,intern,daily_wage',
-            'company_id' => 'nullable|exists:hrms_companies,id',
-            'department_id' => 'nullable|exists:hrms_departments,id',
+            'department_id' => 'required|integer|exists:hrms_departments,id',
             'section_id' => 'nullable|exists:hrms_sections,id',
             'designation_id' => 'nullable|exists:hrms_designations,id',
             'category_id' => 'nullable|exists:hrms_categories,id',
@@ -439,7 +538,8 @@ class EmployeeController extends Controller
             'l2_approver_id' => 'nullable|exists:hrms_employees,id',
             'backup_approver_id' => 'nullable|exists:hrms_employees,id',
             'default_shift_id' => 'nullable|exists:hrms_shifts,id',
-            'work_location_id' => 'nullable|exists:hrms_work_locations,id',
+            'work_location_id' => 'required|integer|exists:hrms_work_locations,id',
+            'pay_group_id' => 'required|integer|exists:hrms_pay_groups,id',
             'geofence_mode' => 'required|in:inherit,strict,flag,bypass',
             'selfie_required' => 'nullable|boolean',
             'mobile_attendance_enabled' => 'boolean',
@@ -461,7 +561,7 @@ class EmployeeController extends Controller
             'pt_enabled' => 'boolean',
             'lwf_enabled' => 'boolean',
             'tax_regime' => 'in:new,old',
-            // Extended DigiSME-style fields (all optional for zero disruption)
+            // Extended DigiSME-style fields
             'avatar' => 'nullable|image|max:4096',
             'short_name' => 'nullable|string|max:80',
             'marital_status' => 'nullable|string|max:30',
@@ -499,11 +599,80 @@ class EmployeeController extends Controller
             'salary_monthly_ctc' => 'nullable|numeric|min:0',
             'salary_effective_from' => 'nullable|date',
         ]);
+
+        $validator->after(function ($v) use ($request, $existing) {
+            $companyId = $request->integer('company_id');
+            if (! $companyId) {
+                return;
+            }
+
+            if ($existing && $existing->company_id && (int) $existing->company_id !== $companyId) {
+                if (PayRunItem::where('employee_id', $existing->id)->exists()) {
+                    $v->errors()->add('company_id', 'Employer company cannot be changed once this employee has been included in a PayRun. Create an exit and new joining instead.');
+
+                    return;
+                }
+            }
+
+            $company = Company::find($companyId);
+            $sameExistingCompany = $existing && (int) $existing->company_id === $companyId;
+            if ($company && ! $sameExistingCompany && (! $company->is_active || ! $company->is_employer)) {
+                $v->errors()->add('company_id', 'Selected company is not marked as an active legal employer.');
+            }
+
+            if ($deptId = $request->integer('department_id')) {
+                $dept = Department::find($deptId);
+                if ($dept && $dept->company_id !== null && (int) $dept->company_id !== $companyId) {
+                    $v->errors()->add('department_id', 'Selected department belongs to another company.');
+                }
+            }
+
+            if ($secId = $request->integer('section_id')) {
+                $sec = Section::find($secId);
+                $deptId = $request->integer('department_id');
+                if ($sec && $sec->department_id !== null && (int) $sec->department_id !== $deptId) {
+                    $v->errors()->add('section_id', 'Selected section does not belong to the chosen department.');
+                }
+            }
+
+            if ($locId = $request->integer('work_location_id')) {
+                $loc = WorkLocation::find($locId);
+                if ($loc && $loc->company_id !== null && (int) $loc->company_id !== $companyId) {
+                    $v->errors()->add('work_location_id', 'Selected work location belongs to another company.');
+                }
+            }
+
+            if ($pgId = $request->integer('pay_group_id')) {
+                $pg = PayGroup::find($pgId);
+                if ($pg && $pg->company_id !== null && (int) $pg->company_id !== $companyId) {
+                    $v->errors()->add('pay_group_id', 'Selected pay group belongs to another company.');
+                }
+            }
+
+            foreach (['l1_approver_id', 'l2_approver_id', 'backup_approver_id'] as $approverField) {
+                if ($appId = $request->integer($approverField)) {
+                    $app = Employee::find($appId);
+                    if ($app && $app->company_id !== null && (int) $app->company_id !== $companyId) {
+                        $v->errors()->add($approverField, 'Selected approver belongs to another company.');
+                    }
+                }
+            }
+        });
+
+        return $validator->validate();
     }
 
     protected function prepareEmployeeData(array $data, Request $request, ?Employee $existing = null): array
     {
         $data['full_name'] = trim($data['first_name'].' '.($data['last_name'] ?? ''));
+
+        if (empty($data['pt_state_code']) && ! empty($data['company_id'])) {
+            $company = Company::find($data['company_id']);
+            $derivedPt = IndianStates::gstCodeToPtCode($company?->state_code);
+            if ($derivedPt) {
+                $data['pt_state_code'] = $derivedPt;
+            }
+        }
 
         if ($request->filled('kiosk_pin')) {
             $data['kiosk_pin_hash'] = Hash::make($request->input('kiosk_pin'));
@@ -545,10 +714,16 @@ class EmployeeController extends Controller
 
     protected function syncSalaryStructure(Employee $employee, Request $request, SalaryFormulaService $formula): void
     {
-        $payGroupId = $request->input('salary_pay_group_id');
+        $payGroupId = $request->input('salary_pay_group_id') ?: $employee->pay_group_id;
         $monthlyGross = (float) ($request->input('salary_monthly_gross') ?? 0);
 
+        $current = $employee->activeSalaryStructure()->first();
+
         if (! $payGroupId || $monthlyGross <= 0) {
+            if ($current && $employee->pay_group_id && (int) $current->pay_group_id !== (int) $employee->pay_group_id) {
+                $current->update(['pay_group_id' => $employee->pay_group_id]);
+            }
+
             return;
         }
 
@@ -556,7 +731,6 @@ class EmployeeController extends Controller
         $monthlyCtc = (float) ($request->input('salary_monthly_ctc') ?? $monthlyGross);
         $effectiveFrom = $request->input('salary_effective_from') ?: ($employee->date_of_joining?->format('Y-m-d') ?? now()->toDateString());
 
-        $current = $employee->activeSalaryStructure()->first();
         if ($current
             && (int) $current->pay_group_id === (int) $payGroupId
             && (float) $current->monthly_gross === $monthlyGross

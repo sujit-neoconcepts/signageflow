@@ -58,12 +58,15 @@ class BankAndTallyExportService
 
     public function createGlBatch(PayRun $payRun, int $userId): GlBatch
     {
-        $payRun->load(['payGroup', 'items']);
+        $payRun->load(['payGroup.bankAccount', 'payGroup.company.salaryBankAccount', 'items']);
         $items = $payRun->items->where('is_initialized', true);
+
+        $bankLedgerOverride = $payRun->payGroup?->bankAccount?->tally_ledger_name
+            ?: $payRun->payGroup?->company?->salaryBankAccount?->tally_ledger_name;
 
         $ledgers = $payRun->payGroup?->tally_ledger_mapping ?? [
             'salary_expense' => 'Salaries & Wages',
-            'salary_payable' => 'Salary Payable',
+            'salary_payable' => $bankLedgerOverride ?: 'Salary Payable',
             'epf_payable' => 'EPF Payable',
             'esic_payable' => 'ESIC Payable',
             'pt_payable' => 'Professional Tax Payable',
