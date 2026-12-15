@@ -575,14 +575,14 @@ All mobile endpoints are registered in `routes/api.php` under prefix `mobile` an
 #### `POST /api/mobile/login`
 - **Controller**: `App\Http\Controllers\Api\Mobile\AuthController@login`
 - **Rate Limit**: 10 attempts per minute (`throttle:10,1`)
-- **Request Body**:
+- **Request Body** (`login` accepts email, `users.phone`, or active HRMS `emp_code`; `email` is also accepted for backward compatibility):
   ```json
   {
-    "email": "user@tiwariindustries.com",
+    "login": "user@tiwariindustries.com",
     "password": "secretpassword"
   }
   ```
-- **Permission Check**: User must possess either `task_MyTasksList` or `expense_list`.
+- **Permission Check**: User must possess `task_MyTasksList`, `expense_list`, `hrmsAttendance_self`, `hrmsLeave_self`, or be linked to an active HRMS employee.
 - **Response `200 OK`**:
   ```json
   {
@@ -591,6 +591,7 @@ All mobile endpoints are registered in `routes/api.php` under prefix `mobile` an
       "id": 14,
       "name": "Ramesh Kumar",
       "email": "ramesh@tiwariindustries.com",
+      "emp_code": "EMP014",
       "permissions": {
         "expense_back_date_entry": false
       }

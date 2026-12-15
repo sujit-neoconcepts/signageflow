@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/app_config.dart';
 import '../../core/network/api_client.dart';
+import '../../shared/utils/formatters.dart';
 import '../../shared/widgets/common_widgets.dart';
 
 class AttendancePunchScreen extends StatefulWidget {
@@ -125,99 +126,277 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
   }
 
   Future<void> _openRegularizationSheet() async {
-    final dateCtrl = TextEditingController(
-      text: DateTime.now().toIso8601String().substring(0, 10),
-    );
-    final inCtrl = TextEditingController();
-    final outCtrl = TextEditingController();
+    final summary = (_today['today_summary'] as Map<String, dynamic>?) ?? {};
+    final todayIso = (summary['date'] ?? DateTime.now().toIso8601String().substring(0, 10)).toString();
+    final defaultDate = formatIndianDate(todayIso);
+    final defaultIn = (summary['first_in'] ?? '').toString();
+    final defaultOut = (summary['last_out'] ?? '').toString();
+
+    final dateCtrl = TextEditingController(text: defaultDate);
+    final inCtrl = TextEditingController(text: defaultIn);
+    final outCtrl = TextEditingController(text: defaultOut);
     final reasonCtrl = TextEditingController();
     String reqType = 'time_correction';
+    String? modalError;
+    bool submitting = false;
+
+    void syncTimesForIsoDate(String isoDate) {
+      if (isoDate == todayIso) {
+        inCtrl.text = (summary['first_in'] ?? '').toString();
+        outCtrl.text = (summary['last_out'] ?? '').toString();
+        return;
+      }
+      final match = _history.cast<Map<String, dynamic>?>().firstWhere(
+            (d) => d != null && toApiIsoDate(d['date']) == isoDate,
+            orElse: () => null,
+          );
+      inCtrl.text = (match?['first_in'] ?? '').toString();
+      outCtrl.text = (match?['last_out'] ?? '').toString();
+    }
+
+    Future<void> pickTime(BuildContext ctx, TextEditingController ctrl) async {
+      TimeOfDay initial = TimeOfDay.now();
+      final parts = ctrl.text.trim().split(':');
+      if (parts.length == 2) {
+        final h = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        if (h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60) {
+          initial = TimeOfDay(hour: h, minute: m);
+        }
+      }
+      final picked = await showTimePicker(
+        context: ctx,
+        initialTime: initial,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        ),
+      );
+      if (picked != null) {
+        final hh = picked.hour.toString().padLeft(2, '0');
+        final mm = picked.minute.toString().padLeft(2, '0');
+        ctrl.text = '$hh:$mm';
+      }
+    }
 
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          MediaQuery.of(ctx).viewInsets.bottom + 16,
-        ),
-        child: StatefulBuilder(
-          builder: (ctx, setModalState) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Attendance Regularization',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: reqType,
-                items: const [
-                  DropdownMenuItem(value: 'time_correction', child: Text('Time Correction')),
-                  DropdownMenuItem(value: 'missed_in', child: Text('Missed Punch In')),
-                  DropdownMenuItem(value: 'missed_out', child: Text('Missed Punch Out')),
-                  DropdownMenuItem(value: 'geofence_override', child: Text('Geofence Override')),
-                ],
-                onChanged: (v) => setModalState(() => reqType = v ?? 'time_correction'),
-                decoration: const InputDecoration(labelText: 'Request Type'),
-              ),
-              TextField(
-                controller: dateCtrl,
-                decoration: const InputDecoration(labelText: 'Date (YYYY-MM-DD)'),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: inCtrl,
-                      decoration: const InputDecoration(labelText: 'In (HH:MM)'),
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.viewInsetsOf(ctx).bottom + 20,
+          ),
+          child: StatefulBuilder(
+            builder: (ctx, setModalState) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.blueGrey.shade200,
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: outCtrl,
-                      decoration: const InputDecoration(labelText: 'Out (HH:MM)'),
-                    ),
+                ),
+                const Text(
+                  'Attendance Regularization',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: appInk,
                   ),
-                ],
-              ),
-              TextField(
-                controller: reasonCtrl,
-                decoration: const InputDecoration(labelText: 'Reason'),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () async {
-                    try {
-                      await widget.api.postJson('/hrms/attendance/regularize', {
-                        'attendance_date': dateCtrl.text.trim(),
-                        'request_type': reqType,
-                        if (inCtrl.text.trim().isNotEmpty)
-                          'requested_in_time': inCtrl.text.trim(),
-                        if (outCtrl.text.trim().isNotEmpty)
-                          'requested_out_time': outCtrl.text.trim(),
-                        'reason': reasonCtrl.text.trim(),
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  initialValue: reqType,
+                  items: const [
+                    DropdownMenuItem(value: 'time_correction', child: Text('Time Correction')),
+                    DropdownMenuItem(value: 'missed_in', child: Text('Missed Punch In')),
+                    DropdownMenuItem(value: 'missed_out', child: Text('Missed Punch Out')),
+                    DropdownMenuItem(value: 'geofence_override', child: Text('Geofence Override')),
+                  ],
+                  onChanged: (v) => setModalState(() => reqType = v ?? 'time_correction'),
+                  decoration: const InputDecoration(labelText: 'Request Type'),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: dateCtrl,
+                  onChanged: (val) {
+                    final iso = toApiIsoDate(val.trim());
+                    if (iso != null) {
+                      setModalState(() {
+                        syncTimesForIsoDate(iso);
+                        modalError = null;
                       });
-                      if (!ctx.mounted) return;
-                      Navigator.pop(ctx);
-                      _load();
-                    } catch (e) {
-                      if (!ctx.mounted) return;
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                      );
                     }
                   },
-                  child: const Text('Submit Request'),
+                  decoration: InputDecoration(
+                    labelText: 'Date (DD-MM-YYYY)',
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.calendar_today_rounded, size: 18),
+                      onPressed: () async {
+                        final initial = parseFlexibleDate(dateCtrl.text) ?? DateTime.now();
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: initial,
+                          firstDate: DateTime.now().subtract(const Duration(days: 365)),
+                          lastDate: DateTime.now(),
+                        );
+                        if (picked != null) {
+                          final iso = toApiIsoDate(picked)!;
+                          setModalState(() {
+                            dateCtrl.text = formatIndianDate(picked);
+                            syncTimesForIsoDate(iso);
+                            modalError = null;
+                          });
+                        }
+                      },
+                    ),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: inCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'In (HH:MM)',
+                          suffixIcon: IconButton(
+                            icon: const Icon(Icons.access_time_rounded, size: 18),
+                            onPressed: () => pickTime(ctx, inCtrl),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: outCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Out (HH:MM)',
+                          suffixIcon: IconButton(
+                            icon: const Icon(Icons.access_time_rounded, size: 18),
+                            onPressed: () => pickTime(ctx, outCtrl),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: reasonCtrl,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Reason',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                if (modalError != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.red.shade200),
+                    ),
+                    child: Text(
+                      modalError!,
+                      style: TextStyle(
+                        color: Colors.red.shade800,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: submitting
+                        ? null
+                        : () async {
+                            final isoDate = toApiIsoDate(dateCtrl.text.trim());
+                            if (isoDate == null) {
+                              setModalState(() => modalError = 'Please enter a valid date (DD-MM-YYYY).');
+                              return;
+                            }
+                            if (isoDate == todayIso && (summary['last_out'] ?? '').toString().trim().isEmpty) {
+                              setModalState(() {
+                                modalError = 'Punch-out is not recorded for today yet. Regularization for today is not allowed until punch-out is recorded.';
+                              });
+                              return;
+                            }
+                            final reason = reasonCtrl.text.trim();
+                            if (reason.isEmpty) {
+                              setModalState(() => modalError = 'The reason field is required.');
+                              return;
+                            }
+                            setModalState(() {
+                              submitting = true;
+                              modalError = null;
+                            });
+                            try {
+                              await widget.api.postJson('/hrms/attendance/regularize', {
+                                'attendance_date': isoDate,
+                                'request_type': reqType,
+                                if (inCtrl.text.trim().isNotEmpty)
+                                  'requested_in_time': inCtrl.text.trim(),
+                                if (outCtrl.text.trim().isNotEmpty)
+                                  'requested_out_time': outCtrl.text.trim(),
+                                'reason': reason,
+                              });
+                              if (!ctx.mounted) return;
+                              Navigator.pop(ctx);
+                              _load();
+                            } catch (e) {
+                              if (!ctx.mounted) return;
+                              setModalState(() {
+                                modalError = e.toString().replaceFirst('Exception: ', '');
+                              });
+                            } finally {
+                              if (ctx.mounted) {
+                                setModalState(() => submitting = false);
+                              }
+                            }
+                          },
+                    child: submitting
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Text(
+                            'Submit Request',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -307,7 +486,7 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
                       return ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${d['date']}  —  ${d['status'].toString().toUpperCase()}'),
+                        title: Text('${formatIndianDate(d['date'])}  —  ${d['status'].toString().toUpperCase()}'),
                         subtitle: Text('In: ${d['first_in'] ?? '-'} | Out: ${d['last_out'] ?? '-'} | Worked: ${d['worked_minutes']}m'),
                       );
                     }).toList(),
@@ -322,7 +501,7 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
                       return ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: Text('${r['attendance_date']} (${r['request_type']})'),
+                        title: Text('${formatIndianDate(r['attendance_date'])} (${r['request_type']})'),
                         subtitle: Text(r['reason']?.toString() ?? ''),
                         trailing: AppPill(
                           text: r['approval_status'].toString().toUpperCase(),

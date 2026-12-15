@@ -9,11 +9,13 @@ class HomeDashboardScreen extends StatefulWidget {
   const HomeDashboardScreen({
     super.key,
     required this.api,
+    this.user,
     required this.onOpenTasks,
     required this.onOpenExpenses,
   });
 
   final ApiClient api;
+  final Map<String, dynamic>? user;
   final VoidCallback onOpenTasks;
   final VoidCallback onOpenExpenses;
 
@@ -93,8 +95,17 @@ class HomeDashboardScreenState extends State<HomeDashboardScreen> {
     }
   }
 
+  String _firstName() {
+    final fullName = (widget.user?['name'] ?? '').toString().trim();
+    if (fullName.isEmpty) return '';
+    return fullName.split(RegExp(r'\s+')).first;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final firstName = _firstName();
+    final greeting = firstName.isEmpty ? 'Welcome' : 'Welcome, $firstName';
+
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -123,9 +134,9 @@ class HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Today Console',
-                        style: TextStyle(
+                      Text(
+                        greeting,
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 22,
                           fontWeight: FontWeight.w900,

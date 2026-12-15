@@ -8,14 +8,16 @@ import '../../core/services/notification_service.dart';
 import '../auth/login_screen.dart';
 import '../expenses/expenses_screen.dart';
 import '../hrms/hrms_hub_screen.dart';
+import '../profile/profile_screen.dart';
 import '../tasks/tasks_screen.dart';
 import 'home_dashboard_screen.dart';
 import 'notifications_screen.dart';
 
 class TaskHome extends StatefulWidget {
-  const TaskHome({super.key, required this.api});
+  const TaskHome({super.key, required this.api, this.initialUser});
 
   final ApiClient api;
+  final Map<String, dynamic>? initialUser;
 
   @override
   State<TaskHome> createState() => _TaskHomeState();
@@ -24,6 +26,7 @@ class TaskHome extends StatefulWidget {
 class _TaskHomeState extends State<TaskHome> {
   int _index = 0;
   int _unreadCount = 0;
+  Map<String, dynamic>? _user;
   StreamSubscription? _fcmSubscription;
   final _homeKey = GlobalKey<HomeDashboardScreenState>();
   final _tasksKey = GlobalKey<TasksScreenState>();
@@ -33,6 +36,8 @@ class _TaskHomeState extends State<TaskHome> {
   @override
   void initState() {
     super.initState();
+    _user = widget.initialUser;
+    _fetchProfile();
     _fetchUnreadCount();
 
     _fcmSubscription = NotificationService.instance.onMessage.listen((message) {
@@ -75,6 +80,19 @@ class _TaskHomeState extends State<TaskHome> {
   void dispose() {
     _fcmSubscription?.cancel();
     super.dispose();
+  }
+
+  Future<void> _fetchProfile() async {
+    try {
+      final data = await widget.api.getJson('/me');
+      if (mounted && data['user'] is Map<String, dynamic>) {
+        setState(() {
+          _user = data['user'] as Map<String, dynamic>;
+        });
+      }
+    } catch (e) {
+      debugPrint('Failed to load user profile: $e');
+    }
   }
 
   Future<void> _fetchUnreadCount() async {
@@ -123,6 +141,7 @@ class _TaskHomeState extends State<TaskHome> {
       HomeDashboardScreen(
         key: _homeKey,
         api: widget.api,
+        user: _user,
         onOpenTasks: () => _selectTab(1),
         onOpenExpenses: () => _selectTab(2),
       ),
@@ -237,6 +256,7 @@ class _TaskHomeState extends State<TaskHome> {
         },
         onLogout: _logout,
         api: widget.api,
+        user: _user,
       ),
       body: SafeArea(
         bottom: false,
@@ -308,15 +328,19 @@ class AppDrawer extends StatelessWidget {
     required this.onSelect,
     required this.onLogout,
     required this.api,
+    this.user,
   });
 
   final int currentIndex;
   final ValueChanged<int> onSelect;
   final VoidCallback onLogout;
   final ApiClient api;
+  final Map<String, dynamic>? user;
 
   @override
   Widget build(BuildContext context) {
+    final name = (user?['full_name'] ?? user?['name'] ?? '').toString().trim();
+
     return Drawer(
       child: Column(
         children: [
@@ -359,6 +383,19 @@ class AppDrawer extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                if (name.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ],
             ),
           ),
@@ -392,6 +429,23 @@ class AppDrawer extends StatelessWidget {
             onTap: onSelect,
           ),
           const Divider(height: 28, indent: 20, endIndent: 20),
+          ListTile(
+            leading: const Icon(Icons.person_outline_rounded),
+            title: const Text('My Profile'),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProfileScreen(
+                    api: api,
+                    initialUser: user,
+                    onLogout: onLogout,
+                  ),
+                ),
+              );
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.notifications_active_rounded),
             title: const Text('Notifications'),

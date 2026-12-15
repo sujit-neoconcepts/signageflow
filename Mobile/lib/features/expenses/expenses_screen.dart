@@ -191,6 +191,7 @@ class ExpensesScreenState extends State<ExpensesScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => StandaloneExpenseSheet(
         api: widget.api,
         meta: _meta,
@@ -388,7 +389,7 @@ class ExpensesScreenState extends State<ExpensesScreen> {
               if (_dateFilter == 'custom' && _customDateRange != null)
                 ActionChip(
                   label: Text(
-                    '${DateFormat('dd-MM').format(_customDateRange!.start)} - ${DateFormat('dd-MM-yy').format(_customDateRange!.end)}',
+                    '${formatIndianDate(_customDateRange!.start)} - ${formatIndianDate(_customDateRange!.end)}',
                   ),
                   avatar: const Icon(Icons.calendar_month_rounded, size: 16),
                   onPressed: () async {
@@ -551,7 +552,7 @@ class ExpenseLedgerCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${expense['exp_date']}  •  ${expense['job_details'] ?? '-'}',
+                  '${formatIndianDate(expense['exp_date'])}  •  ${expense['job_details'] ?? '-'}',
                   style: TextStyle(
                     color: Colors.blueGrey.shade600,
                     fontWeight: FontWeight.w700,
@@ -701,14 +702,16 @@ class _StandaloneExpenseSheetState extends State<StandaloneExpenseSheet> {
         .where((item) => item.isNotEmpty)
         .toList();
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 18,
-        right: 18,
-        top: 18,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 18,
-      ),
-      child: SingleChildScrollView(
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 18,
+          right: 18,
+          top: 18,
+          bottom: MediaQuery.viewInsetsOf(context).bottom + 18,
+        ),
+        child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -835,6 +838,7 @@ class _StandaloneExpenseSheetState extends State<StandaloneExpenseSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

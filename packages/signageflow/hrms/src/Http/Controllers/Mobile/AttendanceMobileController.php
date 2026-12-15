@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use SignageFlow\Hrms\Models\AttendanceDay;
 use SignageFlow\Hrms\Models\AttendancePunch;
 use SignageFlow\Hrms\Models\AttendanceRequest;
@@ -217,6 +218,40 @@ class AttendanceMobileController extends Controller
         ]);
 
         $dateStr = Carbon::parse($data['attendance_date'])->toDateString();
+
+        $hasPunch = AttendancePunch::where('employee_id', $employee->id)
+            ->whereDate('punch_date', $dateStr)
+            ->whereIn('direction', ['in', 'out'])
+            ->exists();
+
+        $hasDayInOut = AttendanceDay::where('employee_id', $employee->id)
+            ->whereDate('attendance_date', $dateStr)
+            ->where(function ($q) {
+                $q->whereNotNull('first_in_at')->orWhereNotNull('last_out_at');
+            })
+            ->exists();
+
+        if (! $hasPunch && ! $hasDayInOut) {
+            throw ValidationException::withMessages([
+                'attendance_date' => ['Both punch-in and punch-out are missing for the selected date. Regularization requires at least one recorded punch.'],
+            ]);
+        }
+
+        $hasOutPunch = AttendancePunch::where('employee_id', $employee->id)
+            ->whereDate('punch_date', $dateStr)
+            ->where('direction', 'out')
+            ->exists()
+            || AttendanceDay::where('employee_id', $employee->id)
+                ->whereDate('attendance_date', $dateStr)
+                ->whereNotNull('last_out_at')
+                ->exists();
+
+        if ($dateStr === now()->toDateString() && ! $hasOutPunch) {
+            throw ValidationException::withMessages([
+                'attendance_date' => ['Punch-out is not recorded for today yet. Attendance regularization for today is not allowed until punch-out is recorded.'],
+            ]);
+        }
+
         $l1 = $routing->resolveApprover($employee, 1, 'attendance');
 
         $req = AttendanceRequest::create([

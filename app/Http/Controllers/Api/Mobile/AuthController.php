@@ -13,15 +13,25 @@ class AuthController extends Controller
     public function login(Request $request)
     {
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
+            'login' => ['required_without:email', 'nullable', 'string', 'max:255'],
+            'email' => ['required_without:login', 'nullable', 'string', 'max:255'],
             'password' => ['required', 'string'],
         ]);
 
-        $user = User::where('email', $credentials['email'])->first();
+        $identifier = trim((string) ($credentials['login'] ?? $credentials['email'] ?? ''));
+        $errorKey = $request->filled('login') ? 'login' : 'email';
+
+        if ($identifier === '') {
+            throw ValidationException::withMessages([
+                $errorKey => ['Please enter your email, phone number, or employee ID.'],
+            ]);
+        }
+
+        $user = $this->resolveLoginUser($identifier, $errorKey);
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
             throw ValidationException::withMessages([
-                'email' => ['The provided credentials are incorrect.'],
+                $errorKey => ['The provided credentials are incorrect.'],
             ]);
         }
 
@@ -41,6 +51,68 @@ class AuthController extends Controller
         ]);
     }
 
+    protected function resolveLoginUser(string $identifier, string $errorKey): ?User
+    {
+        if (str_contains($identifier, '@')) {
+            return User::whereRaw('LOWER(email) = ?', [mb_strtolower($identifier)])->first();
+        }
+
+        if (class_exists(\SignageFlow\Hrms\Models\Employee::class)) {
+            $employee = \SignageFlow\Hrms\Models\Employee::active()
+                ->whereNotNull('user_id')
+                ->whereRaw('LOWER(emp_code) = ?', [mb_strtolower($identifier)])
+                ->with('user')
+                ->first();
+
+            if ($employee?->user) {
+                return $employee->user;
+            }
+        }
+
+        $digits = preg_replace('/\D+/', '', $identifier);
+        if ($digits === '' || strlen($digits) < 7) {
+            return null;
+        }
+
+        $last10 = strlen($digits) >= 10 ? substr($digits, -10) : null;
+
+        $candidates = User::query()
+            ->whereNotNull('phone')
+            ->where('phone', '!=', '')
+            ->where(function ($query) use ($identifier, $digits, $last10) {
+                $query->where('phone', $identifier)
+                    ->orWhere('phone', $digits);
+
+                if ($last10 !== null) {
+                    $query->orWhere('phone', 'LIKE', '%'.$last10);
+                }
+            })
+            ->get();
+
+        $matches = $candidates->filter(function (User $candidate) use ($digits, $last10) {
+            $candidateDigits = preg_replace('/\D+/', '', (string) $candidate->phone);
+            if ($candidateDigits === '') {
+                return false;
+            }
+            if ($candidateDigits === $digits) {
+                return true;
+            }
+            if ($last10 !== null && strlen($candidateDigits) >= 10) {
+                return substr($candidateDigits, -10) === $last10;
+            }
+
+            return false;
+        })->values();
+
+        if ($matches->count() > 1) {
+            throw ValidationException::withMessages([
+                $errorKey => ['Multiple accounts are associated with this phone number. Please sign in with your email or Employee ID.'],
+            ]);
+        }
+
+        return $matches->first();
+    }
+
     public function me(Request $request)
     {
         return response()->json([
@@ -50,13 +122,30 @@ class AuthController extends Controller
 
     protected function formatUser(User $user): array
     {
-        $hasHrmsEmployee = class_exists(\SignageFlow\Hrms\Models\Employee::class)
-            && \SignageFlow\Hrms\Models\Employee::active()->where('user_id', $user->id)->exists();
+        $hrmsEmployee = class_exists(\SignageFlow\Hrms\Models\Employee::class)
+            ? \SignageFlow\Hrms\Models\Employee::active()
+                ->with(['department:id,name', 'designation:id,name', 'workLocation:id,name'])
+                ->where('user_id', $user->id)
+                ->first(['id', 'emp_code', 'full_name', 'department_id', 'designation_id', 'work_location_id', 'date_of_joining', 'employment_status'])
+            : null;
+        $hasHrmsEmployee = $hrmsEmployee !== null;
+        $fullName = trim((string) ($hrmsEmployee?->full_name ?? '')) ?: $user->name;
 
         return [
             'id' => $user->id,
-            'name' => $user->name,
+            'name' => $fullName,
+            'full_name' => $fullName,
             'email' => $user->email,
+            'phone' => $user->phone,
+            'emp_code' => $hrmsEmployee?->emp_code,
+            'employee' => $hrmsEmployee ? [
+                'emp_code' => $hrmsEmployee->emp_code,
+                'department' => $hrmsEmployee->department?->name,
+                'designation' => $hrmsEmployee->designation?->name,
+                'work_location' => $hrmsEmployee->workLocation?->name,
+                'date_of_joining' => $hrmsEmployee->date_of_joining?->format('d-m-Y'),
+                'employment_status' => $hrmsEmployee->employment_status,
+            ] : null,
             'permissions' => [
                 'expense_back_date_entry' => $user->can('expense_back_date_entry'),
                 'hrms_enabled' => $hasHrmsEmployee || $user->can('hrmsAttendance_self') || $user->can('hrmsLeave_self'),

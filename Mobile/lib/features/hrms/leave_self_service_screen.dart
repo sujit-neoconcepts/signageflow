@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_config.dart';
 import '../../core/network/api_client.dart';
+import '../../shared/utils/formatters.dart';
 import '../../shared/widgets/common_widgets.dart';
 
 class LeaveSelfServiceScreen extends StatefulWidget {
@@ -61,34 +62,57 @@ class LeaveSelfServiceScreenState extends State<LeaveSelfServiceScreen> {
     int selectedTypeId = _balances.first['leave_type_id'] as int;
     String dayMode = 'full';
     final startCtrl = TextEditingController(
-      text: DateTime.now().toIso8601String().substring(0, 10),
+      text: formatIndianDate(DateTime.now()),
     );
     final endCtrl = TextEditingController(
-      text: DateTime.now().toIso8601String().substring(0, 10),
+      text: formatIndianDate(DateTime.now()),
     );
     final reasonCtrl = TextEditingController();
     File? attachment;
+    String? modalError;
+    bool submitting = false;
 
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          MediaQuery.of(ctx).viewInsets.bottom + 16,
-        ),
-        child: StatefulBuilder(
-          builder: (ctx, setModalState) => Column(
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.viewInsetsOf(ctx).bottom + 20,
+          ),
+          child: StatefulBuilder(
+            builder: (ctx, setModalState) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.blueGrey.shade200,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
               Text(
                 'Apply Leave (FY $_fy)',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                  color: appInk,
+                ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               DropdownButtonFormField<int>(
                 initialValue: selectedTypeId,
                 items: _balances
@@ -102,6 +126,7 @@ class LeaveSelfServiceScreenState extends State<LeaveSelfServiceScreen> {
                 onChanged: (v) => setModalState(() => selectedTypeId = v ?? selectedTypeId),
                 decoration: const InputDecoration(labelText: 'Leave Type'),
               ),
+              const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 initialValue: dayMode,
                 items: const [
@@ -112,28 +137,67 @@ class LeaveSelfServiceScreenState extends State<LeaveSelfServiceScreen> {
                 onChanged: (v) => setModalState(() => dayMode = v ?? 'full'),
                 decoration: const InputDecoration(labelText: 'Day Mode'),
               ),
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
                     child: TextField(
                       controller: startCtrl,
-                      decoration: const InputDecoration(labelText: 'Start (YYYY-MM-DD)'),
+                      decoration: InputDecoration(
+                        labelText: 'Start (DD-MM-YYYY)',
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.calendar_today_rounded, size: 18),
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: ctx,
+                              initialDate: parseFlexibleDate(startCtrl.text) ?? DateTime.now(),
+                              firstDate: DateTime.now().subtract(const Duration(days: 365)),
+                              lastDate: DateTime.now().add(const Duration(days: 365)),
+                            );
+                            if (picked != null) {
+                              setModalState(() => startCtrl.text = formatIndianDate(picked));
+                            }
+                          },
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: TextField(
                       controller: endCtrl,
-                      decoration: const InputDecoration(labelText: 'End (YYYY-MM-DD)'),
+                      decoration: InputDecoration(
+                        labelText: 'End (DD-MM-YYYY)',
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.calendar_today_rounded, size: 18),
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: ctx,
+                              initialDate: parseFlexibleDate(endCtrl.text) ?? DateTime.now(),
+                              firstDate: DateTime.now().subtract(const Duration(days: 365)),
+                              lastDate: DateTime.now().add(const Duration(days: 365)),
+                            );
+                            if (picked != null) {
+                              setModalState(() => endCtrl.text = formatIndianDate(picked));
+                            }
+                          },
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
+              const SizedBox(height: 14),
               TextField(
                 controller: reasonCtrl,
-                decoration: const InputDecoration(labelText: 'Reason'),
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Reason',
+                  alignLabelWithHint: true,
+                ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               TextButton.icon(
                 onPressed: () async {
                   final res = await FilePicker.platform.pickFiles();
@@ -144,40 +208,96 @@ class LeaveSelfServiceScreenState extends State<LeaveSelfServiceScreen> {
                 icon: const Icon(Icons.attach_file_rounded),
                 label: Text(attachment == null ? 'Attach Document (Optional)' : 'Attached: ${attachment!.path.split('/').last}'),
               ),
-              const SizedBox(height: 12),
+              if (modalError != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.red.shade200),
+                  ),
+                  child: Text(
+                    modalError!,
+                    style: TextStyle(
+                      color: Colors.red.shade800,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
+                height: 50,
                 child: FilledButton(
-                  onPressed: () async {
-                    try {
-                      await widget.api.multipartSingleFile(
-                        '/hrms/leave/requests',
-                        {
-                          'leave_type_id': selectedTypeId.toString(),
-                          'start_date': startCtrl.text.trim(),
-                          'end_date': endCtrl.text.trim(),
-                          'day_mode': dayMode,
-                          'reason': reasonCtrl.text.trim(),
+                  style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: submitting
+                      ? null
+                      : () async {
+                          final startIso = toApiIsoDate(startCtrl.text.trim());
+                          final endIso = toApiIsoDate(endCtrl.text.trim());
+                          if (startIso == null || endIso == null) {
+                            setModalState(() => modalError = 'Please enter valid dates (DD-MM-YYYY).');
+                            return;
+                          }
+                          final reason = reasonCtrl.text.trim();
+                          if (reason.isEmpty) {
+                            setModalState(() => modalError = 'The reason field is required.');
+                            return;
+                          }
+                          setModalState(() {
+                            submitting = true;
+                            modalError = null;
+                          });
+                          try {
+                            await widget.api.multipartSingleFile(
+                              '/hrms/leave/requests',
+                              {
+                                'leave_type_id': selectedTypeId.toString(),
+                                'start_date': startIso,
+                                'end_date': endIso,
+                                'day_mode': dayMode,
+                                'reason': reason,
+                              },
+                              'attachment',
+                              attachment,
+                            );
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                            _load();
+                          } catch (e) {
+                            if (!ctx.mounted) return;
+                            setModalState(() {
+                              modalError = e.toString().replaceFirst('Exception: ', '');
+                            });
+                          } finally {
+                            if (ctx.mounted) {
+                              setModalState(() => submitting = false);
+                            }
+                          }
                         },
-                        'attachment',
-                        attachment,
-                      );
-                      if (!ctx.mounted) return;
-                      Navigator.pop(ctx);
-                      _load();
-                    } catch (e) {
-                      if (!ctx.mounted) return;
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                      );
-                    }
-                  },
-                  child: const Text('Submit Leave Request'),
+                  child: submitting
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text(
+                          'Submit Leave Request',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
                 ),
               ),
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -267,7 +387,7 @@ class LeaveSelfServiceScreenState extends State<LeaveSelfServiceScreen> {
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text('${r['leave_type']} (${r['total_days']}d)'),
-                        subtitle: Text('${r['start_date']} → ${r['end_date']}\n${r['reason']}'),
+                        subtitle: Text('${formatIndianDate(r['start_date'])} → ${formatIndianDate(r['end_date'])}\n${r['reason']}'),
                         trailing: isPending
                             ? TextButton(
                                 onPressed: () => _cancelRequest(r['id'] as int),
@@ -291,7 +411,7 @@ class LeaveSelfServiceScreenState extends State<LeaveSelfServiceScreen> {
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: Text(h['name'].toString()),
-                        subtitle: Text('${h['start_date']} (${h['holiday_type']})'),
+                        subtitle: Text('${formatIndianDate(h['start_date'])} (${h['holiday_type']})'),
                       ),
                     )
                     .toList(),

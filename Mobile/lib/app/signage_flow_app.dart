@@ -78,11 +78,13 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
     }
 
     ApiClient? verifiedClient;
+    Map<String, dynamic>? initialUser;
     if (token != null && token.trim().isNotEmpty) {
       final candidate = ApiClient(apiBaseUrl, token.trim());
       try {
-        await candidate.getJson('/me').timeout(const Duration(seconds: 5));
+        final meData = await candidate.getJson('/me').timeout(const Duration(seconds: 5));
         verifiedClient = candidate;
+        initialUser = meData['user'] as Map<String, dynamic>?;
       } on UnauthorizedException {
         try {
           await appStorage.delete(key: 'token');
@@ -97,7 +99,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       MaterialPageRoute(
         builder: (_) => verifiedClient == null
             ? const LoginScreen()
-            : TaskHome(api: verifiedClient),
+            : TaskHome(api: verifiedClient, initialUser: initialUser),
       ),
     );
   }

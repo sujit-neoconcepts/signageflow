@@ -17,11 +17,18 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _email = TextEditingController();
+  final _loginController = TextEditingController();
   final _password = TextEditingController();
   bool _loading = false;
   bool _obscurePassword = true;
   String? _error;
+
+  @override
+  void dispose() {
+    _loginController.dispose();
+    _password.dispose();
+    super.dispose();
+  }
 
   String _cleanErrorMessage(Object error) {
     if (error is SocketException) {
@@ -46,7 +53,7 @@ class _LoginScreenState extends State<LoginScreen> {
           'Content-Type': 'application/json',
         },
         body: jsonEncode({
-          'email': _email.text.trim(),
+          'login': _loginController.text.trim(),
           'password': _password.text,
         }),
       );
@@ -70,9 +77,14 @@ class _LoginScreenState extends State<LoginScreen> {
       final api = ApiClient(apiBaseUrl, data['token'] as String);
       await NotificationService.instance.sync(api);
       if (!mounted) return;
-      Navigator.of(
-        context,
-      ).pushReplacement(MaterialPageRoute(builder: (_) => TaskHome(api: api)));
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => TaskHome(
+            api: api,
+            initialUser: data['user'] as Map<String, dynamic>?,
+          ),
+        ),
+      );
     } catch (e) {
       setState(() => _error = _cleanErrorMessage(e));
     } finally {
@@ -147,11 +159,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 24),
                     TextField(
-                      controller: _email,
-                      keyboardType: TextInputType.emailAddress,
+                      controller: _loginController,
+                      keyboardType: TextInputType.text,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.username],
                       decoration: const InputDecoration(
-                        labelText: 'Email',
-                        prefixIcon: Icon(Icons.alternate_email_rounded),
+                        labelText: 'Email, Phone, or Employee ID',
+                        prefixIcon: Icon(Icons.person_outline_rounded),
                       ),
                     ),
                     const SizedBox(height: 14),

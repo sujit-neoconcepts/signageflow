@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/app_config.dart';
 import '../../core/network/api_client.dart';
+import '../../shared/utils/formatters.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key, required this.api});
@@ -91,12 +91,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   String _formatDate(String dateStr) {
-    try {
-      final dt = DateTime.parse(dateStr).toLocal();
-      return DateFormat('dd MMM yyyy, hh:mm a').format(dt);
-    } catch (_) {
-      return dateStr;
-    }
+    return formatIndianDateTime(dateStr, fallback: dateStr);
   }
 
   @override
@@ -137,9 +132,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: _buildContent(),
+      body: SafeArea(
+        top: false,
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: _buildContent(),
+        ),
       ),
     );
   }

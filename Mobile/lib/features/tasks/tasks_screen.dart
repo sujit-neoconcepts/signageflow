@@ -468,13 +468,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(
-              child: Text(_error!, style: const TextStyle(color: Colors.red)),
-            )
-          : RefreshIndicator(
+      body: SafeArea(
+        top: false,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+            ? Center(
+                child: Text(_error!, style: const TextStyle(color: Colors.red)),
+              )
+            : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 padding: const EdgeInsets.all(18),
@@ -526,6 +528,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 ],
               ),
             ),
+      ),
     );
   }
 }
@@ -664,6 +667,7 @@ class _ActionPanel extends StatelessWidget {
               onPressed: () => showModalBottomSheet(
                 context: context,
                 isScrollControlled: true,
+                useSafeArea: true,
                 builder: (_) => CompleteTaskSheet(
                   api: api,
                   taskId: summary['id'] as int,
@@ -786,7 +790,7 @@ class _CompleteTaskSheetState extends State<CompleteTaskSheet> {
         left: 18,
         right: 18,
         top: 18,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 18 + MediaQuery.of(context).padding.bottom,
+        bottom: MediaQuery.viewInsetsOf(context).bottom + 18 + MediaQuery.viewPaddingOf(context).bottom,
       ),
       child: SingleChildScrollView(
         child: Column(

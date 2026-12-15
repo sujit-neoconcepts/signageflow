@@ -499,3 +499,9 @@ Before handing off:
 3. verify route names and frontend imports;
 4. confirm no destructive database command was used;
 5. report any stale tests or environment-dependent checks that prevented full validation.
+
+## 19. Mobile App UI Rules (`Mobile/`)
+
+- **Android Bottom Navigation Bar / System Inset Rule**: Every screen, drawer, and modal (`showModalBottomSheet`, dialogs, bottom action bars, and `Scaffold` bodies without a `bottomNavigationBar`) in `Mobile/` MUST account for Android's bottom semi-transparent native navigation bar and gesture/system insets so content never renders underneath it.
+  - Wrap `Scaffold` bodies (that do not already sit above a `SafeArea`-wrapped `bottomNavigationBar`), drawer footers, and bottom-sheet contents in `SafeArea` (or include `MediaQuery.viewPaddingOf(context).bottom` + `MediaQuery.viewInsetsOf(context).bottom` in bottom padding).
+  - For `showModalBottomSheet`, prefer `useSafeArea: true` and wrap the sheet's scrollable/action content in `SafeArea(top: false, ...)` alongside keyboard `viewInsets.bottom` padding.

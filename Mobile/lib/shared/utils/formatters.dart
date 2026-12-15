@@ -37,6 +37,70 @@ DateTime? parseDMY(String? value) {
   }
 }
 
+DateTime? parseFlexibleDate(dynamic value) {
+  if (value == null) return null;
+  if (value is DateTime) return value;
+  final raw = value.toString().trim();
+  if (raw.isEmpty) return null;
+
+  final isoMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(raw);
+  if (isoMatch != null) {
+    final dt = DateTime.tryParse(raw);
+    if (dt != null) return dt;
+    return DateTime(
+      int.parse(isoMatch.group(1)!),
+      int.parse(isoMatch.group(2)!),
+      int.parse(isoMatch.group(3)!),
+    );
+  }
+
+  final dmySlash = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(raw);
+  if (dmySlash != null) {
+    final day = int.parse(dmySlash.group(1)!);
+    final month = int.parse(dmySlash.group(2)!);
+    final year = int.parse(dmySlash.group(3)!);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return DateTime(year, month, day);
+    }
+  }
+
+  final dmyDash = RegExp(r'^(\d{1,2})-(\d{1,2})-(\d{4})').firstMatch(raw);
+  if (dmyDash != null) {
+    final day = int.parse(dmyDash.group(1)!);
+    final month = int.parse(dmyDash.group(2)!);
+    final year = int.parse(dmyDash.group(3)!);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return DateTime(year, month, day);
+    }
+  }
+
+  return DateTime.tryParse(raw);
+}
+
+String formatIndianDate(dynamic value, {String fallback = '-'}) {
+  final dt = parseFlexibleDate(value);
+  if (dt == null) {
+    final raw = value?.toString().trim() ?? '';
+    return raw.isEmpty ? fallback : raw;
+  }
+  return DateFormat('dd-MM-yyyy').format(dt.isUtc ? dt.toLocal() : dt);
+}
+
+String formatIndianDateTime(dynamic value, {String fallback = '-'}) {
+  final dt = parseFlexibleDate(value);
+  if (dt == null) {
+    final raw = value?.toString().trim() ?? '';
+    return raw.isEmpty ? fallback : raw;
+  }
+  return DateFormat('dd-MM-yyyy, hh:mm a').format(dt.isUtc ? dt.toLocal() : dt);
+}
+
+String? toApiIsoDate(dynamic value) {
+  final dt = parseFlexibleDate(value);
+  if (dt == null) return null;
+  return DateFormat('yyyy-MM-dd').format(dt);
+}
+
 Color statusColorFor(dynamic value) {
   switch (value) {
     case 'pending':
