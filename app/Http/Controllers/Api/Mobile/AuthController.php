@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -126,10 +127,19 @@ class AuthController extends Controller
             ? \SignageFlow\Hrms\Models\Employee::active()
                 ->with(['department:id,name', 'designation:id,name', 'workLocation:id,name'])
                 ->where('user_id', $user->id)
-                ->first(['id', 'emp_code', 'full_name', 'department_id', 'designation_id', 'work_location_id', 'date_of_joining', 'employment_status'])
+                ->first([
+                    'id', 'emp_code', 'full_name', 'avatar_path', 'department_id', 'designation_id',
+                    'work_location_id', 'date_of_joining', 'employment_status',
+                    'profile_status', 'profile_rejection_reason',
+                ])
             : null;
         $hasHrmsEmployee = $hrmsEmployee !== null;
         $fullName = trim((string) ($hrmsEmployee?->full_name ?? '')) ?: $user->name;
+        $profileStatus = $hrmsEmployee?->profile_status ?? 'approved';
+        $disk = config('hrms.storage_disk', 'local');
+        $avatarUrl = ($hrmsEmployee?->avatar_path && Storage::disk($disk)->exists($hrmsEmployee->avatar_path))
+            ? route('mobile.hrms.profile.document', ['type' => 'avatar'])
+            : null;
 
         return [
             'id' => $user->id,
@@ -138,6 +148,10 @@ class AuthController extends Controller
             'email' => $user->email,
             'phone' => $user->phone,
             'emp_code' => $hrmsEmployee?->emp_code,
+            'avatar_url' => $avatarUrl,
+            'profile_status' => $profileStatus,
+            'profile_rejection_reason' => $hrmsEmployee?->profile_rejection_reason,
+            'profile_completed' => in_array($profileStatus, ['submitted', 'approved'], true),
             'employee' => $hrmsEmployee ? [
                 'emp_code' => $hrmsEmployee->emp_code,
                 'department' => $hrmsEmployee->department?->name,
@@ -145,6 +159,8 @@ class AuthController extends Controller
                 'work_location' => $hrmsEmployee->workLocation?->name,
                 'date_of_joining' => $hrmsEmployee->date_of_joining?->format('d-m-Y'),
                 'employment_status' => $hrmsEmployee->employment_status,
+                'profile_status' => $profileStatus,
+                'profile_rejection_reason' => $hrmsEmployee->profile_rejection_reason,
             ] : null,
             'permissions' => [
                 'expense_back_date_entry' => $user->can('expense_back_date_entry'),

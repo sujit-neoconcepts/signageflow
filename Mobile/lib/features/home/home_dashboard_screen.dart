@@ -4,6 +4,7 @@ import '../../core/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../shared/utils/formatters.dart';
 import '../../shared/widgets/common_widgets.dart';
+import '../hrms/today_clocking_card.dart';
 
 class HomeDashboardScreen extends StatefulWidget {
   const HomeDashboardScreen({
@@ -12,18 +13,23 @@ class HomeDashboardScreen extends StatefulWidget {
     this.user,
     required this.onOpenTasks,
     required this.onOpenExpenses,
+    this.onOpenCompleteProfile,
+    this.onOpenHrms,
   });
 
   final ApiClient api;
   final Map<String, dynamic>? user;
   final VoidCallback onOpenTasks;
   final VoidCallback onOpenExpenses;
+  final VoidCallback? onOpenCompleteProfile;
+  final VoidCallback? onOpenHrms;
 
   @override
   State<HomeDashboardScreen> createState() => HomeDashboardScreenState();
 }
 
 class HomeDashboardScreenState extends State<HomeDashboardScreen> {
+  final _clockingKey = GlobalKey<TodayClockingCardState>();
   int _taskCount = 0;
   int _activeTaskCount = 0;
   int _overdueTaskCount = 0;
@@ -37,7 +43,12 @@ class HomeDashboardScreenState extends State<HomeDashboardScreen> {
     _load();
   }
 
-  Future<void> refresh() => _load();
+  Future<void> refresh() async {
+    await Future.wait([
+      _load(),
+      _clockingKey.currentState?.refresh() ?? Future.value(),
+    ]);
+  }
 
   Future<void> _load() async {
     if (!mounted) return;
@@ -105,6 +116,8 @@ class HomeDashboardScreenState extends State<HomeDashboardScreen> {
   Widget build(BuildContext context) {
     final firstName = _firstName();
     final greeting = firstName.isEmpty ? 'Welcome' : 'Welcome, $firstName';
+    final profileStatus = (widget.user?['profile_status'] ?? '').toString().trim();
+    final rejectionReason = (widget.user?['profile_rejection_reason'] ?? '').toString().trim();
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -178,6 +191,21 @@ class HomeDashboardScreenState extends State<HomeDashboardScreen> {
             ),
           ),
           const SizedBox(height: 14),
+          if (profileStatus == 'pending' ||
+              profileStatus == 'rejected' ||
+              profileStatus == 'submitted') ...[
+            _OnboardingBanner(
+              status: profileStatus,
+              rejectionReason: rejectionReason,
+              onTap: widget.onOpenCompleteProfile,
+            ),
+            const SizedBox(height: 14),
+          ],
+          TodayClockingCard(
+            key: _clockingKey,
+            api: widget.api,
+            onOpenHrms: widget.onOpenHrms,
+          ),
           if (_loading)
             const Padding(
               padding: EdgeInsets.only(bottom: 10),
@@ -615,6 +643,133 @@ class _HorizontalMetricCard extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OnboardingBanner extends StatelessWidget {
+  const _OnboardingBanner({
+    required this.status,
+    required this.rejectionReason,
+    this.onTap,
+  });
+
+  final String status;
+  final String rejectionReason;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final normalized = status.toLowerCase();
+    final isRejected = normalized == 'rejected';
+    final isSubmitted = normalized == 'submitted';
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color accentColor;
+    final IconData icon;
+    final String title;
+    final String subtitle;
+    final String ctaLabel;
+
+    if (isSubmitted) {
+      bgColor = const Color(0xFFEFF6FF);
+      borderColor = const Color(0xFFBFDBFE);
+      accentColor = const Color(0xFF1D4ED8);
+      icon = Icons.hourglass_top_rounded;
+      title = 'Profile Submitted for HR Review';
+      subtitle = 'You can punch attendance while HR verifies your onboarding profile.';
+      ctaLabel = 'View';
+    } else if (isRejected) {
+      bgColor = const Color(0xFFFEF2F2);
+      borderColor = const Color(0xFFFECACA);
+      accentColor = const Color(0xFFB91C1C);
+      icon = Icons.warning_amber_rounded;
+      title = 'Profile Returned by HR';
+      subtitle = rejectionReason.isNotEmpty
+          ? 'Reason: $rejectionReason'
+          : 'Please update your details and resubmit for HR approval.';
+      ctaLabel = 'Fix Now';
+    } else {
+      bgColor = const Color(0xFFFFFBEB);
+      borderColor = const Color(0xFFFDE68A);
+      accentColor = const Color(0xFFB45309);
+      icon = Icons.badge_outlined;
+      title = 'Complete Your Employee Profile';
+      subtitle = 'Punch attendance anytime. Tap to add Aadhaar, Bank, and Emergency details.';
+      ctaLabel = 'Complete';
+    }
+
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: borderColor),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: accentColor, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: accentColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.3,
+                        color: Colors.blueGrey.shade800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: accentColor,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    ctaLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

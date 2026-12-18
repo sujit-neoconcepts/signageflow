@@ -31,7 +31,9 @@ class AttendanceAdjustmentController extends Controller
     {
         $this->middleware('can:hrmsAttendance_list')->only(['index']);
         $this->middleware('can:hrmsAttendance_edit')->only(['applyAdjustment', 'adjustBreak']);
-        $this->middleware('can:hrmsAttendance_approve')->only(['actOnRequest', 'actOnOt', 'computeAllowances', 'approveAllowance']);
+        $this->middleware('can:hrmsAttendance_approve')->only([
+            'actOnRequest', 'modifyRequest', 'actOnOt', 'computeAllowances', 'approveAllowance', 'modifyAllowance',
+        ]);
     }
 
     public function index(Request $request)
@@ -111,8 +113,8 @@ class AttendanceAdjustmentController extends Controller
                 ->column('status', 'Status', searchable: false, sortable: true)
                 ->column('first_in_at', 'In', searchable: false, sortable: false)
                 ->column('last_out_at', 'Out', searchable: false, sortable: false)
-                ->column('worked_minutes', 'Worked (m)', searchable: false, sortable: true)
-                ->column('break_minutes', 'Break (m)', searchable: false, sortable: false)
+                ->column('worked_minutes', 'Worked (HH:MM)', searchable: false, sortable: true)
+                ->column('break_minutes', 'Break (HH:MM)', searchable: false, sortable: false)
                 ->column(label: 'Actions')
                 ->selectFilter(key: 'department_id', label: 'Department', options: $departments, noFilterOptionLabel: 'All')
                 ->selectFilter(key: 'status', label: 'Status', options: [
@@ -166,6 +168,7 @@ class AttendanceAdjustmentController extends Controller
                 ->column('request_type', 'Type', searchable: false, sortable: true)
                 ->column('reason', 'Reason', searchable: true, sortable: false)
                 ->column('approval_status', 'Status', searchable: false, sortable: true)
+                ->column('rejection_reason', 'Rejection Reason', searchable: false, sortable: false)
                 ->column(label: 'Actions')
                 ->selectFilter(key: 'approval_status', label: 'Status', options: [
                     'pending_l1' => 'Pending L1',
@@ -213,8 +216,8 @@ class AttendanceAdjustmentController extends Controller
                 ->column('attendance_date', 'Date', searchable: false, sortable: true)
                 ->column('emp_code', 'Emp Code', searchable: true, sortable: false)
                 ->column('employee_name', 'Employee', searchable: true, sortable: true)
-                ->column('computed_ot_minutes', 'Computed OT (m)', searchable: false, sortable: true)
-                ->column('approved_ot_minutes', 'Approved OT (m)', searchable: false, sortable: false)
+                ->column('computed_ot_minutes', 'Computed OT (HH:MM)', searchable: false, sortable: true)
+                ->column('approved_ot_minutes', 'Approved OT (HH:MM)', searchable: false, sortable: false)
                 ->column('approval_status', 'Status', searchable: false, sortable: true)
                 ->column(label: 'Actions')
                 ->selectFilter(key: 'approval_status', label: 'Status', options: [
@@ -270,6 +273,7 @@ class AttendanceAdjustmentController extends Controller
                 ->column('is_eligible', 'Eligible', searchable: false, sortable: true)
                 ->column('computed_amount', 'Amount', searchable: false, sortable: true)
                 ->column('status', 'Status', searchable: false, sortable: true)
+                ->column('rejection_reason', 'Rejection Reason', searchable: false, sortable: false)
                 ->column(label: 'Actions')
                 ->selectFilter(key: 'status', label: 'Status', options: [
                     'pending' => 'Pending',
@@ -423,17 +427,98 @@ class AttendanceAdjustmentController extends Controller
         return back()->with(['message' => 'Attendance request updated.', 'msg_type' => 'success']);
     }
 
+    public function modifyRequest(
+        Request $request,
+        AttendanceRequest $attendanceRequest,
+        AttendanceCalculationService $calculation,
+        HrmsNotificationService $notifier
+    ) {
+        $data = $request->validate([
+            'approval_status' => 'required|in:approved,rejected',
+            'requested_in_time' => 'nullable|date_format:H:i',
+            'requested_out_time' => 'nullable|date_format:H:i',
+            'rejection_reason' => 'nullable|string|max:500',
+        ]);
+
+        $emp = $attendanceRequest->employee;
+        $dateStr = $attendanceRequest->attendance_date->toDateString();
+
+        $day = AttendanceDay::where('employee_id', $emp->id)->whereDate('attendance_date', $dateStr)->first();
+        if ($day && $day->is_locked_by_payroll) {
+            return back()->with(['message' => 'Cannot modify regularization for a payroll-locked date.', 'msg_type' => 'danger']);
+        }
+
+        DB::transaction(function () use ($data, $attendanceRequest, $emp, $dateStr, $calculation, $notifier) {
+            $reqIn = ! empty($data['requested_in_time'])
+                ? Carbon::parse($dateStr.' '.$data['requested_in_time'])
+                : $attendanceRequest->requested_in_at;
+            $reqOut = ! empty($data['requested_out_time'])
+                ? Carbon::parse($dateStr.' '.$data['requested_out_time'])
+                : $attendanceRequest->requested_out_at;
+
+            $attendanceRequest->update([
+                'approval_status' => $data['approval_status'],
+                'requested_in_at' => $reqIn,
+                'requested_out_at' => $reqOut,
+                'rejection_reason' => $data['approval_status'] === 'rejected'
+                    ? ($data['rejection_reason'] ?: 'Rejected')
+                    : ($data['rejection_reason'] ?? null),
+                'l2_acted_by' => auth()->id(),
+                'l2_acted_at' => now(),
+            ]);
+
+            if ($data['approval_status'] === 'approved') {
+                if ($reqIn) {
+                    AttendancePunch::create([
+                        'employee_id' => $emp->id,
+                        'punched_at' => $reqIn,
+                        'punch_date' => $dateStr,
+                        'direction' => 'in',
+                        'channel' => 'manual',
+                        'status' => 'valid',
+                        'created_by' => auth()->id(),
+                    ]);
+                }
+                if ($reqOut) {
+                    AttendancePunch::create([
+                        'employee_id' => $emp->id,
+                        'punched_at' => $reqOut,
+                        'punch_date' => $dateStr,
+                        'direction' => 'out',
+                        'channel' => 'manual',
+                        'status' => 'valid',
+                        'created_by' => auth()->id(),
+                    ]);
+                }
+            }
+
+            $calculation->recalculateDay($emp, $dateStr);
+            $notifier->dispatch('attendance_regularized', $emp, ['date' => $dateStr, 'status' => ucfirst($data['approval_status'])]);
+        });
+
+        return back()->with(['message' => 'Regularization request updated.', 'msg_type' => 'success']);
+    }
+
     public function actOnOt(Request $request, OvertimeApproval $otApproval)
     {
         $data = $request->validate([
             'action' => 'required|in:approve,reject',
             'approved_ot_minutes' => 'nullable|integer|min:0|max:960',
+            'approved_ot_hm' => 'nullable|regex:/^\d{1,2}:\d{2}$/',
             'remarks' => 'nullable|string|max:500',
         ]);
 
-        DB::transaction(function () use ($data, $otApproval) {
+        if ($otApproval->attendanceDay?->is_locked_by_payroll) {
+            return back()->with(['message' => 'Cannot update OT for a payroll-locked day.', 'msg_type' => 'danger']);
+        }
+
+        $parsedHm = ! empty($data['approved_ot_hm'])
+            ? AttendanceCalculationService::parseHoursMinutesToMinutes($data['approved_ot_hm'])
+            : null;
+
+        DB::transaction(function () use ($data, $otApproval, $parsedHm) {
             $approvedMins = $data['action'] === 'approve'
-                ? ($data['approved_ot_minutes'] ?? $otApproval->computed_ot_minutes)
+                ? ($parsedHm ?? $data['approved_ot_minutes'] ?? $otApproval->computed_ot_minutes)
                 : 0;
 
             $otApproval->update([
@@ -491,9 +576,43 @@ class AttendanceAdjustmentController extends Controller
 
     public function approveAllowance(Request $request, AttendanceAllowanceEntry $entry)
     {
-        $data = $request->validate(['status' => 'required|in:approved,rejected']);
-        $entry->update(['status' => $data['status'], 'approved_by' => auth()->id()]);
+        $data = $request->validate([
+            'status' => 'required|in:approved,rejected',
+            'rejection_reason' => 'nullable|string|max:500',
+        ]);
+
+        $entry->update([
+            'status' => $data['status'],
+            'rejection_reason' => $data['status'] === 'rejected' ? ($data['rejection_reason'] ?: 'Rejected') : null,
+            'approved_by' => auth()->id(),
+            'acted_at' => now(),
+        ]);
 
         return back()->with(['message' => 'Attendance allowance status updated.', 'msg_type' => 'success']);
+    }
+
+    public function modifyAllowance(Request $request, AttendanceAllowanceEntry $entry)
+    {
+        if ($entry->status === 'paid') {
+            return back()->with(['message' => 'Cannot modify a paid attendance allowance.', 'msg_type' => 'danger']);
+        }
+
+        $data = $request->validate([
+            'status' => 'required|in:pending,approved,rejected',
+            'computed_amount' => 'nullable|numeric|min:0',
+            'rejection_reason' => 'nullable|string|max:500',
+        ]);
+
+        $entry->update([
+            'status' => $data['status'],
+            'computed_amount' => $data['computed_amount'] ?? $entry->computed_amount,
+            'rejection_reason' => $data['status'] === 'rejected'
+                ? ($data['rejection_reason'] ?: 'Rejected')
+                : ($data['rejection_reason'] ?? null),
+            'approved_by' => auth()->id(),
+            'acted_at' => now(),
+        ]);
+
+        return back()->with(['message' => 'Attendance allowance updated.', 'msg_type' => 'success']);
     }
 }

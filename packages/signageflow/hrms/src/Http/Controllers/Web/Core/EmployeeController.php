@@ -2,15 +2,19 @@
 
 namespace SignageFlow\Hrms\Http\Controllers\Web\Core;
 
+use App\Support\IndianPhone;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -29,7 +33,9 @@ use SignageFlow\Hrms\Models\SalaryStructure;
 use SignageFlow\Hrms\Models\SalaryStructureItem;
 use SignageFlow\Hrms\Models\Section;
 use SignageFlow\Hrms\Models\Shift;
+use SignageFlow\Hrms\Models\StatutoryConfig;
 use SignageFlow\Hrms\Models\WorkLocation;
+use SignageFlow\Hrms\Services\HrmsNotificationService;
 use SignageFlow\Hrms\Services\SalaryFormulaService;
 use SignageFlow\Hrms\Support\IndianStates;
 use Spatie\QueryBuilder\AllowedFilter;
@@ -47,9 +53,10 @@ class EmployeeController extends Controller
 
     public function __construct()
     {
-        $this->middleware('can:hrmsEmployee_list')->only(['index', 'validation', 'avatar']);
-        $this->middleware('can:hrmsEmployee_create')->only(['create', 'store', 'nextCode']);
-        $this->middleware('can:hrmsEmployee_edit')->only(['edit', 'update']);
+        $this->middleware('can:hrmsEmployee_list')->only(['index', 'validation', 'avatar', 'document', 'approvals']);
+        $this->middleware('can:hrmsEmployee_create')->only(['create', 'store', 'nextCode', 'aadhaarOcr']);
+        $this->middleware('can:hrmsEmployee_edit')->only(['edit', 'update', 'aadhaarOcr']);
+        $this->middleware('can:hrmsEmployee_approve')->only(['approveProfile', 'rejectProfile']);
         $this->middleware('can:hrmsEmployee_delete')->only(['destroy']);
         $this->middleware('can:hrmsEmployee_bulkUpdate')->only(['bulkUpdate']);
         $this->middleware('can:hrmsEmployee_import')->only(['importView', 'import']);
@@ -73,6 +80,7 @@ class EmployeeController extends Controller
                 'hrms_shifts.code as shift_code',
                 'hrms_work_locations.name as location_name',
                 'users.email as user_email',
+                'users.phone as user_phone',
             ]);
 
         $globalSearch = AllowedFilter::callback('global', function ($query, $value) {
@@ -112,6 +120,7 @@ class EmployeeController extends Controller
                 AllowedFilter::exact('default_shift_id', 'hrms_employees.default_shift_id'),
                 AllowedFilter::exact('work_location_id', 'hrms_employees.work_location_id'),
                 AllowedFilter::exact('employment_status', 'hrms_employees.employment_status'),
+                AllowedFilter::exact('profile_status', 'hrms_employees.profile_status'),
                 $globalSearch,
             ])
             ->paginate($perPage)
@@ -133,12 +142,20 @@ class EmployeeController extends Controller
             'resigned' => 'Resigned',
             'terminated' => 'Terminated',
         ];
+        $profileStatuses = [
+            'pending' => 'Pending Completion',
+            'submitted' => 'Submitted (Needs Review)',
+            'approved' => 'Approved',
+            'rejected' => 'Changes Requested',
+        ];
+        $pendingApprovalsCount = Employee::where('profile_status', 'submitted')->count();
 
         return Inertia::render('Hrms/Core/EmployeesIndex', [
             'employees' => $employees,
             'resourceNeo' => $this->resourceNeo,
             'orgOptions' => $this->orgOptions(),
-        ])->table(function (InertiaTable $table) use ($companies, $departments, $designations, $shifts, $locations, $statuses) {
+            'pendingApprovalsCount' => $pendingApprovalsCount,
+        ])->table(function (InertiaTable $table) use ($companies, $departments, $designations, $shifts, $locations, $statuses, $profileStatuses) {
             $table->withGlobalSearch()
                 ->column('emp_code', 'Emp Code', searchable: true, sortable: true)
                 ->column('full_name', 'Name', searchable: true, sortable: true)
@@ -149,6 +166,7 @@ class EmployeeController extends Controller
                 ->column('location_name', 'Location', searchable: false, sortable: true)
                 ->column('user_email', 'User Login', searchable: false, sortable: false)
                 ->column('employment_status', 'Status', searchable: false, sortable: true)
+                ->column('profile_status', 'Profile', searchable: false, sortable: false)
                 ->column(label: 'Actions')
                 ->selectFilter(key: 'company_id', label: 'Company', options: $companies, noFilterOptionLabel: 'All')
                 ->selectFilter(key: 'department_id', label: 'Department', options: $departments, noFilterOptionLabel: 'All')
@@ -156,6 +174,7 @@ class EmployeeController extends Controller
                 ->selectFilter(key: 'default_shift_id', label: 'Shift', options: $shifts, noFilterOptionLabel: 'All')
                 ->selectFilter(key: 'work_location_id', label: 'Location', options: $locations, noFilterOptionLabel: 'All')
                 ->selectFilter(key: 'employment_status', label: 'Status', options: $statuses, noFilterOptionLabel: 'All')
+                ->selectFilter(key: 'profile_status', label: 'Profile Status', options: $profileStatuses, noFilterOptionLabel: 'All')
                 ->perPageOptions([10, 15, 30, 50, 100]);
         });
     }
@@ -177,33 +196,94 @@ class EmployeeController extends Controller
             'employee' => null,
             'activeSalaryStructure' => null,
             'avatarUrl' => null,
+            'documentUrls' => [],
             'isCompanyLocked' => false,
             'orgOptions' => $this->orgOptions(),
             'hostUsers' => $this->availableHostUsers(),
+            'statutoryRates' => $this->activeStatutoryRates(),
         ]);
     }
 
     public function store(Request $request, SalaryFormulaService $formula)
     {
-        $data = $this->validateEmployee($request);
+        $isMinimal = $request->input('creation_mode') === 'minimal';
+        $data = $this->validateEmployee($request, null, $isMinimal);
         $empData = $this->prepareEmployeeData($data, $request);
         $empData['qr_badge_token'] = Str::random(32);
 
-        $employee = DB::transaction(function () use ($empData, $request, $formula) {
+        if ($isMinimal) {
+            $empData['profile_status'] = 'pending';
+            $empData['employment_status'] = $empData['employment_status'] ?? 'probation';
+            $empData['employment_type'] = $empData['employment_type'] ?? 'permanent';
+            $empData['geofence_mode'] = $empData['geofence_mode'] ?? 'inherit';
+        } elseif (empty($empData['profile_status'])) {
+            $empData['profile_status'] = 'approved';
+        }
+
+        $autoCreateUser = $request->boolean('auto_create_user', $isMinimal && ! $request->filled('user_id'));
+        $plainPassword = null;
+        $createdUser = null;
+
+        [$employee, $createdUser, $plainPassword] = DB::transaction(function () use ($empData, $request, $formula, $autoCreateUser) {
+            $user = null;
+            $password = null;
+
+            if ($autoCreateUser && empty($empData['user_id'])) {
+                $userClass = config('hrms.models.user');
+                $email = trim((string) ($empData['official_email'] ?? '')) ?: null;
+                $phone = trim((string) ($empData['phone'] ?? '')) ?: null;
+                $password = trim((string) $request->input('initial_password', '')) ?: $this->generateReadablePassword();
+
+                $user = $userClass::create([
+                    'name' => $empData['full_name'],
+                    'email' => $email,
+                    'phone' => $phone,
+                    'password' => $password,
+                    'twofa' => 0,
+                ]);
+
+                if (method_exists($user, 'assignRole')
+                    && class_exists(\Spatie\Permission\Models\Role::class)
+                    && Schema::hasTable(config('permission.table_names.roles', 'roles'))) {
+                    $execRole = \Spatie\Permission\Models\Role::where('name', 'executive')->where('guard_name', 'web')->first();
+                    if ($execRole) {
+                        $user->assignRole($execRole);
+                    }
+                }
+
+                $empData['user_id'] = $user->id;
+            }
+
             $emp = Employee::create($empData);
             if ($request->filled('assigned_location_ids')) {
                 $emp->assignedWorkLocations()->sync($request->input('assigned_location_ids', []));
             }
             $this->syncSalaryStructure($emp, $request, $formula);
 
-            return $emp;
+            return [$emp, $user, $password];
         });
+
+        $flashMsg = 'Employee created successfully.';
+        if ($createdUser && $plainPassword) {
+            $channels = $request->input('credential_channels', ['email', 'whatsapp']);
+            if (! is_array($channels)) {
+                $channels = ['email', 'whatsapp'];
+            }
+            $dispatchResult = ['email' => null, 'whatsapp' => null];
+            if (class_exists(\App\Services\EmployeeCredentialNotificationService::class)) {
+                $dispatchResult = app(\App\Services\EmployeeCredentialNotificationService::class)
+                    ->sendCredentials($createdUser, $employee->emp_code, $plainPassword, $channels);
+            }
+            $loginHint = $createdUser->phone ?: ($createdUser->email ?: $employee->emp_code);
+            $flashMsg = "Employee {$employee->emp_code} created. Login: {$loginHint} | Temp Password: {$plainPassword} "
+                .'(Email: '.($dispatchResult['email'] ?? 'n/a').', WhatsApp: '.($dispatchResult['whatsapp'] ?? 'n/a').').';
+        }
 
         if (class_exists(\ActivityLog::class) && Auth::check()) {
             \ActivityLog::add(['action' => 'added', 'module' => 'hrms_employee', 'data_key' => $employee->emp_code]);
         }
 
-        return redirect()->route('hrms.employees.index')->with(['message' => 'Employee created successfully.', 'msg_type' => 'success']);
+        return redirect()->route('hrms.employees.index')->with(['message' => $flashMsg, 'msg_type' => 'success']);
     }
 
     public function edit(Employee $employee)
@@ -226,9 +306,11 @@ class EmployeeController extends Controller
             'employee' => $employee,
             'activeSalaryStructure' => $activeStructure,
             'avatarUrl' => $avatarUrl,
+            'documentUrls' => $this->documentUrls($employee),
             'isCompanyLocked' => $isCompanyLocked,
             'orgOptions' => $this->orgOptions($employee),
             'hostUsers' => $this->availableHostUsers($employee->user_id),
+            'statutoryRates' => $this->activeStatutoryRates(),
         ]);
     }
 
@@ -239,6 +321,11 @@ class EmployeeController extends Controller
 
         DB::transaction(function () use ($employee, $empData, $request, $formula) {
             $employee->update($empData);
+            if ($employee->user && array_key_exists('phone', $empData) && ! empty($empData['phone'])) {
+                if (! IndianPhone::findDuplicateUserId($empData['phone'], $employee->user_id)) {
+                    $employee->user->update(['phone' => $empData['phone']]);
+                }
+            }
             if ($request->has('assigned_location_ids')) {
                 $employee->assignedWorkLocations()->sync($request->input('assigned_location_ids', []));
             }
@@ -250,6 +337,162 @@ class EmployeeController extends Controller
         }
 
         return redirect()->route('hrms.employees.edit', $employee->id)->with(['message' => 'Employee updated successfully.', 'msg_type' => 'success']);
+    }
+
+    public function approvals()
+    {
+        $employees = Employee::with(['company:id,name', 'department:id,name', 'workLocation:id,name'])
+            ->whereIn('profile_status', ['submitted', 'rejected', 'pending'])
+            ->orderByRaw("CASE profile_status WHEN 'submitted' THEN 0 WHEN 'rejected' THEN 1 ELSE 2 END")
+            ->latest('profile_submitted_at')
+            ->get()
+            ->map(fn (Employee $emp) => [
+                'id' => $emp->id,
+                'emp_code' => $emp->emp_code,
+                'full_name' => $emp->full_name,
+                'phone' => $emp->phone,
+                'official_email' => $emp->official_email,
+                'company' => $emp->company?->name,
+                'department' => $emp->department?->name,
+                'work_location' => $emp->workLocation?->name,
+                'profile_status' => $emp->profile_status,
+                'profile_submitted_at' => $emp->profile_submitted_at?->format('d-m-Y H:i'),
+                'profile_rejection_reason' => $emp->profile_rejection_reason,
+                'has_avatar' => (bool) $emp->avatar_path,
+                'has_aadhaar_front' => (bool) $emp->aadhaar_front_path,
+                'has_aadhaar_back' => (bool) $emp->aadhaar_back_path,
+                'has_pan_card' => (bool) $emp->pan_card_path,
+                'has_bank_proof' => (bool) $emp->bank_proof_path,
+            ]);
+
+        return Inertia::render('Hrms/Core/EmployeeApprovals', [
+            'employees' => $employees,
+        ]);
+    }
+
+    public function approveProfile(Request $request, Employee $employee, HrmsNotificationService $notifier)
+    {
+        $input = $request->all();
+        if (! empty($input['emergency_contact_phone'])) {
+            $input['emergency_contact_phone'] = IndianPhone::normalize((string) $input['emergency_contact_phone']);
+        }
+
+        $data = Validator::make($input, [
+            'pay_group_id' => 'nullable|integer|exists:hrms_pay_groups,id',
+            'employment_status' => 'nullable|in:active,probation,notice',
+            'employment_type' => 'nullable|in:permanent,contract,intern,daily_wage',
+            'emergency_contact_person' => 'nullable|string|max:120',
+            'emergency_contact_phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
+        ], [
+            'emergency_contact_phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
+        ])->validate();
+
+        $payGroupId = $data['pay_group_id'] ?? $employee->pay_group_id;
+        if (! $payGroupId) {
+            throw ValidationException::withMessages([
+                'pay_group_id' => 'Please assign a Pay Group before approving the employee profile.',
+            ]);
+        }
+
+        $emergencyPerson = $data['emergency_contact_person'] ?? $employee->emergency_contact_person;
+        $emergencyPhone = $data['emergency_contact_phone'] ?? $employee->emergency_contact_phone;
+        if (! $emergencyPerson || ! $emergencyPhone) {
+            throw ValidationException::withMessages([
+                'emergency_contact_person' => 'Emergency Contact Person and Phone are mandatory before approval.',
+            ]);
+        }
+
+        $employee->update([
+            'pay_group_id' => $payGroupId,
+            'employment_status' => $data['employment_status'] ?? ($employee->employment_status === 'probation' ? 'active' : $employee->employment_status),
+            'employment_type' => $data['employment_type'] ?? $employee->employment_type,
+            'emergency_contact_person' => $emergencyPerson,
+            'emergency_contact_phone' => $emergencyPhone,
+            'emergency_contact' => substr(trim($emergencyPerson.' '.$emergencyPhone), 0, 60),
+            'profile_status' => 'approved',
+            'profile_reviewed_by' => Auth::id(),
+            'profile_reviewed_at' => now(),
+            'profile_rejection_reason' => null,
+        ]);
+
+        $notifier->dispatch('profile_approved', $employee, [
+            'employee_name' => $employee->full_name,
+            'emp_code' => $employee->emp_code,
+        ]);
+
+        if (class_exists(\ActivityLog::class) && Auth::check()) {
+            \ActivityLog::add(['action' => 'approved', 'module' => 'hrms_employee_profile', 'data_key' => $employee->emp_code]);
+        }
+
+        return back()->with(['message' => "Employee {$employee->emp_code} profile approved.", 'msg_type' => 'success']);
+    }
+
+    public function rejectProfile(Request $request, Employee $employee, HrmsNotificationService $notifier)
+    {
+        $data = $request->validate([
+            'rejection_reason' => 'required|string|max:1000',
+        ]);
+
+        $employee->update([
+            'profile_status' => 'rejected',
+            'profile_reviewed_by' => Auth::id(),
+            'profile_reviewed_at' => now(),
+            'profile_rejection_reason' => $data['rejection_reason'],
+        ]);
+
+        $notifier->dispatch('profile_rejected', $employee, [
+            'employee_name' => $employee->full_name,
+            'emp_code' => $employee->emp_code,
+            'reason' => $data['rejection_reason'],
+        ]);
+
+        if (class_exists(\ActivityLog::class) && Auth::check()) {
+            \ActivityLog::add(['action' => 'rejected', 'module' => 'hrms_employee_profile', 'data_key' => $employee->emp_code]);
+        }
+
+        return back()->with(['message' => "Profile returned to {$employee->emp_code} for updates.", 'msg_type' => 'warning']);
+    }
+
+    public function document(Employee $employee, string $type)
+    {
+        $col = match ($type) {
+            'aadhaar_front' => 'aadhaar_front_path',
+            'aadhaar_back' => 'aadhaar_back_path',
+            'pan_card' => 'pan_card_path',
+            'bank_proof' => 'bank_proof_path',
+            default => null,
+        };
+
+        $path = $col ? $employee->{$col} : null;
+        $disk = config('hrms.storage_disk', 'local');
+        if (! $path || ! Storage::disk($disk)->exists($path)) {
+            abort(404);
+        }
+
+        return Storage::disk($disk)->response($path);
+    }
+
+    public function aadhaarOcr(Request $request)
+    {
+        $request->validate([
+            'aadhaar_front' => 'required|image|max:8192',
+            'aadhaar_back' => 'nullable|image|max:8192',
+        ]);
+
+        if (! class_exists(\App\Services\Vision\DocumentVisionService::class)) {
+            return response()->json(['message' => 'Vision OCR service is not available.'], 422);
+        }
+
+        try {
+            $parsed = app(\App\Services\Vision\DocumentVisionService::class)->extractAadhaar(
+                $request->file('aadhaar_front'),
+                $request->file('aadhaar_back')
+            );
+
+            return response()->json(['data' => $parsed]);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
     }
 
     public function avatar(Employee $employee)
@@ -370,6 +613,21 @@ class EmployeeController extends Controller
                     $companyId = Department::where('id', $deptId)->value('company_id');
                 }
 
+                $rawImportPhone = trim((string) ($row['I'] ?? ''));
+                $importPhone = $rawImportPhone !== '' ? IndianPhone::normalize($rawImportPhone) : null;
+                $existing = Employee::where('emp_code', $empCode)->first();
+
+                if ($importPhone !== null && ! IndianPhone::isValid10Digit($importPhone)) {
+                    $errors[] = "Row {$index}: Invalid 10-digit Indian mobile number for {$empCode}";
+
+                    continue;
+                }
+                if ($importPhone !== null && IndianPhone::findDuplicateEmployeeId($importPhone, $existing?->id)) {
+                    $errors[] = "Row {$index}: Duplicate 10-digit mobile number ({$importPhone}) for {$empCode}";
+
+                    continue;
+                }
+
                 $payload = [
                     'first_name' => $firstName,
                     'last_name' => trim((string) ($row['C'] ?? '')) ?: null,
@@ -380,11 +638,9 @@ class EmployeeController extends Controller
                     'designation_id' => $desigId,
                     'default_shift_id' => $shiftId,
                     'official_email' => trim((string) ($row['H'] ?? '')) ?: null,
-                    'phone' => trim((string) ($row['I'] ?? '')) ?: null,
+                    'phone' => $importPhone,
                     'gender' => in_array(strtolower(trim((string) ($row['J'] ?? ''))), ['male', 'female', 'other'], true) ? strtolower(trim((string) $row['J'])) : null,
                 ];
-
-                $existing = Employee::where('emp_code', $empCode)->first();
                 if ($existing) {
                     if ($existing->payRunItems()->exists()) {
                         unset($payload['company_id']);
@@ -500,7 +756,43 @@ class EmployeeController extends Controller
                 'id' => $s['alpha_code'],
                 'label' => "{$s['name']} ({$s['alpha_code']})",
             ], IndianStates::LIST),
+            'indianStates' => array_map(fn (array $s) => [
+                'id' => $s['name'],
+                'label' => $s['name'],
+            ], IndianStates::LIST),
         ];
+    }
+
+    protected function activeStatutoryRates(): array
+    {
+        $cfg = StatutoryConfig::where('is_active', true)->latest('id')->first();
+
+        return [
+            'epf_employer_rate' => (float) ($cfg?->epf_employer_rate ?? 12.0),
+            'epf_wage_ceiling' => (float) ($cfg?->epf_wage_ceiling ?? 15000.0),
+            'esic_employer_rate' => (float) ($cfg?->esic_employer_rate ?? 3.25),
+            'esic_wage_ceiling' => (float) ($cfg?->esic_wage_ceiling ?? 21000.0),
+        ];
+    }
+
+    protected function documentUrls(Employee $employee): array
+    {
+        $disk = config('hrms.storage_disk', 'local');
+        $urls = [];
+        foreach (['aadhaar_front', 'aadhaar_back', 'pan_card', 'bank_proof'] as $type) {
+            $col = $type.'_path';
+            $path = $employee->{$col};
+            $urls[$type] = ($path && Storage::disk($disk)->exists($path))
+                ? route('hrms.employees.document', [$employee->id, $type])
+                : null;
+        }
+
+        return $urls;
+    }
+
+    protected function generateReadablePassword(): string
+    {
+        return Str::upper(Str::random(3)).random_int(100, 999).Str::lower(Str::random(2));
     }
 
     protected function availableHostUsers(?int $currentUserId = null)
@@ -513,22 +805,23 @@ class EmployeeController extends Controller
         return $userClass::whereNotIn('id', $linkedIds)->orderBy('name')->get(['id', 'name', 'email']);
     }
 
-    protected function validateEmployee(Request $request, ?Employee $existing = null): array
+    protected function validateEmployee(Request $request, ?Employee $existing = null, bool $isMinimal = false): array
     {
         $ignoreId = $existing?->id;
+        $adultCutoff = now()->subYears(18)->toDateString();
 
-        $validator = Validator::make($request->all(), [
+        $rules = [
             'company_id' => 'required|integer|exists:hrms_companies,id',
             'emp_code' => 'required|string|max:40|unique:hrms_employees,emp_code'.($ignoreId ? ','.$ignoreId : ''),
             'user_id' => 'nullable|integer|exists:users,id|unique:hrms_employees,user_id'.($ignoreId ? ','.$ignoreId : ''),
             'first_name' => 'required|string|max:120',
             'last_name' => 'nullable|string|max:120',
             'gender' => 'nullable|in:male,female,other',
-            'dob' => 'nullable|date',
+            'dob' => 'nullable|date|before_or_equal:'.$adultCutoff,
             'date_of_joining' => 'required|date',
             'date_of_exit' => 'nullable|date',
-            'employment_status' => 'required|in:active,probation,notice,resigned,terminated',
-            'employment_type' => 'required|in:permanent,contract,intern,daily_wage',
+            'employment_status' => ($isMinimal ? 'nullable' : 'required').'|in:active,probation,notice,resigned,terminated',
+            'employment_type' => ($isMinimal ? 'nullable' : 'required').'|in:permanent,contract,intern,daily_wage',
             'department_id' => 'required|integer|exists:hrms_departments,id',
             'section_id' => 'nullable|exists:hrms_sections,id',
             'designation_id' => 'nullable|exists:hrms_designations,id',
@@ -539,13 +832,13 @@ class EmployeeController extends Controller
             'backup_approver_id' => 'nullable|exists:hrms_employees,id',
             'default_shift_id' => 'nullable|exists:hrms_shifts,id',
             'work_location_id' => 'required|integer|exists:hrms_work_locations,id',
-            'pay_group_id' => 'required|integer|exists:hrms_pay_groups,id',
-            'geofence_mode' => 'required|in:inherit,strict,flag,bypass',
+            'pay_group_id' => ($isMinimal ? 'nullable' : 'required').'|integer|exists:hrms_pay_groups,id',
+            'geofence_mode' => ($isMinimal ? 'nullable' : 'required').'|in:inherit,strict,flag,bypass',
             'selfie_required' => 'nullable|boolean',
             'mobile_attendance_enabled' => 'boolean',
             'official_email' => 'nullable|email|max:255',
             'personal_email' => 'nullable|email|max:255',
-            'phone' => 'nullable|string|max:30',
+            'phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
             'emergency_contact' => 'nullable|string|max:60',
             'pan_number' => 'nullable|string|max:20',
             'aadhaar_number' => ['nullable', 'digits:12'],
@@ -563,9 +856,13 @@ class EmployeeController extends Controller
             'tax_regime' => 'in:new,old',
             // Extended DigiSME-style fields
             'avatar' => 'nullable|image|max:4096',
+            'aadhaar_front' => 'nullable|image|max:8192',
+            'aadhaar_back' => 'nullable|image|max:8192',
+            'pan_card' => 'nullable|image|max:8192',
+            'bank_proof' => 'nullable|image|max:8192',
             'short_name' => 'nullable|string|max:80',
-            'marital_status' => 'nullable|string|max:30',
-            'blood_group' => 'nullable|string|max:10',
+            'marital_status' => 'nullable|in:single,married,not_reported',
+            'blood_group' => 'nullable|in:O+,O-,A+,A-,B+,B-,AB+,AB-,Others',
             'nationality' => 'nullable|string|max:60',
             'biometric_id' => 'nullable|string|max:60',
             'confirmation_date' => 'nullable|date',
@@ -578,7 +875,8 @@ class EmployeeController extends Controller
             'ot_type' => 'nullable|string|max:40',
             'ot_rates_json' => 'nullable|array',
             'currency' => 'nullable|string|max:10',
-            'personal_phone' => 'nullable|string|max:30',
+            'personal_phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
+            'family_details.spouse_phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
             'payment_mode' => 'nullable|in:bank,cash',
             'account_holder_name' => 'nullable|string|max:255',
             'account_type' => 'nullable|in:savings,current',
@@ -588,9 +886,9 @@ class EmployeeController extends Controller
             'family_details' => 'nullable|array',
             'children_details' => 'nullable|array',
             'education_details' => 'nullable|array',
-            'emergency_contact_person' => 'nullable|string|max:120',
+            'emergency_contact_person' => ($request->boolean('require_emergency_contact') ? 'required' : 'nullable').'|string|max:120',
             'emergency_contact_relation' => 'nullable|string|max:60',
-            'emergency_contact_phone' => 'nullable|string|max:30',
+            'emergency_contact_phone' => [($request->boolean('require_emergency_contact') ? 'required' : 'nullable'), 'regex:/^[1-9]\d{9}$/'],
             'remarks' => 'nullable|string|max:2000',
             // Optional Salary Structure assignment during onboarding
             'salary_pay_group_id' => 'nullable|exists:hrms_pay_groups,id',
@@ -598,9 +896,50 @@ class EmployeeController extends Controller
             'salary_basic_salary' => 'nullable|numeric|min:0',
             'salary_monthly_ctc' => 'nullable|numeric|min:0',
             'salary_effective_from' => 'nullable|date',
+        ];
+
+        $input = $request->all();
+        foreach (['phone', 'personal_phone', 'emergency_contact_phone'] as $phoneField) {
+            if (array_key_exists($phoneField, $input) && $input[$phoneField] !== null && $input[$phoneField] !== '') {
+                $input[$phoneField] = IndianPhone::normalize((string) $input[$phoneField]);
+            }
+        }
+        if (isset($input['family_details']['spouse_phone']) && $input['family_details']['spouse_phone'] !== '') {
+            $input['family_details']['spouse_phone'] = IndianPhone::normalize((string) $input['family_details']['spouse_phone']);
+        }
+
+        $validator = Validator::make($input, $rules, [
+            'dob.before_or_equal' => 'Employee must be at least 18 years old.',
+            'phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
+            'personal_phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
+            'emergency_contact_phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
+            'family_details.spouse_phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
         ]);
 
-        $validator->after(function ($v) use ($request, $existing) {
+        $validator->after(function ($v) use ($input, $request, $existing, $isMinimal) {
+            $normalizedPhone = (string) ($input['phone'] ?? '');
+            if ($normalizedPhone !== '' && strlen($normalizedPhone) === 10) {
+                if (IndianPhone::findDuplicateEmployeeId($normalizedPhone, $existing?->id)) {
+                    $v->errors()->add('phone', "Mobile number {$normalizedPhone} is already assigned to another employee.");
+                }
+                $willCreateUser = ! $existing && $request->boolean('auto_create_user', $isMinimal) && empty($input['user_id']);
+                if (($willCreateUser || $existing?->user_id) && IndianPhone::findDuplicateUserId($normalizedPhone, $existing?->user_id)) {
+                    $v->errors()->add('phone', "Mobile number {$normalizedPhone} is already used by another user login.");
+                }
+            }
+
+            if ($isMinimal && $request->boolean('auto_create_user', true) && ! $request->filled('user_id')) {
+                $email = trim((string) ($input['official_email'] ?? ''));
+                $phone = trim($normalizedPhone);
+                if ($email === '' && $phone === '') {
+                    $v->errors()->add('phone', 'Enter Official Mobile or Official Email to send employee login credentials.');
+                }
+                $userClass = config('hrms.models.user');
+                if ($email !== '' && $userClass::whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()) {
+                    $v->errors()->add('official_email', 'A user login with this email already exists. Link the existing login or use another email.');
+                }
+            }
+
             $companyId = $request->integer('company_id');
             if (! $companyId) {
                 return;
@@ -686,6 +1025,31 @@ class EmployeeController extends Controller
             $data['avatar_path'] = $request->file('avatar')->store('hrms/avatars', $disk);
         }
 
+        $disk = config('hrms.storage_disk', 'local');
+        foreach (['aadhaar_front', 'aadhaar_back', 'pan_card', 'bank_proof'] as $docField) {
+            if ($request->hasFile($docField)) {
+                $pathCol = $docField.'_path';
+                if ($existing?->{$pathCol} && Storage::disk($disk)->exists($existing->{$pathCol})) {
+                    Storage::disk($disk)->delete($existing->{$pathCol});
+                }
+                $data[$pathCol] = $request->file($docField)->store('hrms/documents', $disk);
+            }
+        }
+
+        // Sync confirmation_date <-> probation_months from date_of_joining
+        $doj = ! empty($data['date_of_joining']) ? Carbon::parse($data['date_of_joining']) : null;
+        if ($doj) {
+            $probMonths = isset($data['probation_months']) ? (int) $data['probation_months'] : null;
+            if (! empty($probMonths) && $probMonths > 0 && empty($data['confirmation_date'])) {
+                $data['confirmation_date'] = $doj->copy()->addMonths($probMonths)->toDateString();
+            } elseif (! empty($data['confirmation_date']) && ($probMonths === null || $probMonths === 0)) {
+                $confDate = Carbon::parse($data['confirmation_date']);
+                if ($confDate->greaterThanOrEqualTo($doj)) {
+                    $data['probation_months'] = max(0, (int) round($doj->floatDiffInMonths($confDate)));
+                }
+            }
+        }
+
         if (empty($data['emergency_contact']) && (! empty($data['emergency_contact_person']) || ! empty($data['emergency_contact_phone']))) {
             $data['emergency_contact'] = substr(trim(($data['emergency_contact_person'] ?? '').' '.($data['emergency_contact_phone'] ?? '')), 0, 60);
         }
@@ -700,6 +1064,10 @@ class EmployeeController extends Controller
 
         unset(
             $data['avatar'],
+            $data['aadhaar_front'],
+            $data['aadhaar_back'],
+            $data['pan_card'],
+            $data['bank_proof'],
             $data['kiosk_pin'],
             $data['assigned_location_ids'],
             $data['salary_pay_group_id'],

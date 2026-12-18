@@ -12,7 +12,7 @@ class HrmsPermissionSeeder extends Seeder
     protected array $permissions = [
         'hrmsDashboard' => ['list', 'view'],
         'hrmsOrg' => ['list', 'create', 'edit', 'delete'],
-        'hrmsEmployee' => ['list', 'create', 'edit', 'delete', 'import', 'export', 'bulkUpdate'],
+        'hrmsEmployee' => ['list', 'create', 'edit', 'delete', 'import', 'export', 'bulkUpdate', 'approve'],
         'hrmsAdmin' => ['list', 'edit', 'viewAudit', 'manageNotifications'],
         'hrmsAttendance' => ['list', 'create', 'edit', 'delete', 'approve', 'export', 'import', 'self'],
         'hrmsAttendanceSetup' => ['list', 'create', 'edit', 'delete'],

@@ -8,6 +8,7 @@ import '../../core/services/notification_service.dart';
 import '../auth/login_screen.dart';
 import '../expenses/expenses_screen.dart';
 import '../hrms/hrms_hub_screen.dart';
+import '../profile/complete_profile_screen.dart';
 import '../profile/profile_screen.dart';
 import '../tasks/tasks_screen.dart';
 import 'home_dashboard_screen.dart';
@@ -95,6 +96,16 @@ class _TaskHomeState extends State<TaskHome> {
     }
   }
 
+  Future<void> _openCompleteProfile() async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CompleteProfileScreen(api: widget.api),
+      ),
+    );
+    await _fetchProfile();
+  }
+
   Future<void> _fetchUnreadCount() async {
     try {
       final data = await widget.api.getJson('/notifications');
@@ -144,6 +155,8 @@ class _TaskHomeState extends State<TaskHome> {
         user: _user,
         onOpenTasks: () => _selectTab(1),
         onOpenExpenses: () => _selectTab(2),
+        onOpenCompleteProfile: _openCompleteProfile,
+        onOpenHrms: () => _selectTab(3),
       ),
       TasksScreen(key: _tasksKey, api: widget.api),
       ExpensesScreen(key: _expensesKey, api: widget.api),
@@ -257,6 +270,7 @@ class _TaskHomeState extends State<TaskHome> {
         onLogout: _logout,
         api: widget.api,
         user: _user,
+        onProfileUpdated: _fetchProfile,
       ),
       body: SafeArea(
         bottom: false,
@@ -329,6 +343,7 @@ class AppDrawer extends StatelessWidget {
     required this.onLogout,
     required this.api,
     this.user,
+    this.onProfileUpdated,
   });
 
   final int currentIndex;
@@ -336,10 +351,22 @@ class AppDrawer extends StatelessWidget {
   final VoidCallback onLogout;
   final ApiClient api;
   final Map<String, dynamic>? user;
+  final VoidCallback? onProfileUpdated;
 
   @override
   Widget build(BuildContext context) {
     final name = (user?['full_name'] ?? user?['name'] ?? '').toString().trim();
+    final avatarUrl = (user?['avatar_url'] ?? '').toString().trim();
+
+    Widget fallbackLogo() => Image.asset(
+          'assets/images/logo-b.png',
+          height: 54,
+          errorBuilder: (context, error, stackTrace) => const Icon(
+            Icons.business_rounded,
+            color: Colors.white,
+            size: 48,
+          ),
+        );
 
     return Drawer(
       child: Column(
@@ -357,15 +384,29 @@ class AppDrawer extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Image.asset(
-                  'assets/images/logo-b.png',
-                  height: 54,
-                  errorBuilder: (context, error, stackTrace) => const Icon(
-                    Icons.business_rounded,
-                    color: Colors.white,
-                    size: 48,
-                  ),
-                ),
+                if (avatarUrl.isNotEmpty)
+                  Container(
+                    width: 64,
+                    height: 64,
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white54, width: 2),
+                    ),
+                    child: ClipOval(
+                      child: Image.network(
+                        api.resolveUrl(avatarUrl),
+                        headers: api.headers,
+                        width: 60,
+                        height: 60,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) =>
+                            fallbackLogo(),
+                      ),
+                    ),
+                  )
+                else
+                  fallbackLogo(),
                 const SizedBox(height: 18),
                 const Text(
                   'SignageFlow',
@@ -441,6 +482,7 @@ class AppDrawer extends StatelessWidget {
                     api: api,
                     initialUser: user,
                     onLogout: onLogout,
+                    onProfileUpdated: onProfileUpdated,
                   ),
                 ),
               );

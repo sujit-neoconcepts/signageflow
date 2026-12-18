@@ -21,6 +21,8 @@ class Employee extends Model
         'confirmation_date' => 'date',
         'date_of_exit' => 'date',
         'resignation_date' => 'date',
+        'profile_submitted_at' => 'datetime',
+        'profile_reviewed_at' => 'datetime',
         'selfie_required' => 'boolean',
         'mobile_attendance_enabled' => 'boolean',
         'epf_enabled' => 'boolean',
@@ -35,11 +37,17 @@ class Employee extends Model
         'family_details' => 'array',
         'children_details' => 'array',
         'education_details' => 'array',
+        'aadhaar_ocr_raw' => 'array',
     ];
 
     public function user()
     {
         return $this->belongsTo(config('hrms.models.user'), 'user_id');
+    }
+
+    public function profileReviewer()
+    {
+        return $this->belongsTo(config('hrms.models.user'), 'profile_reviewed_by');
     }
 
     public function company()

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Mail\MeideMail;
 use App\Models\Task;
 use App\Models\User;
+use App\Support\IndianPhone;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -138,10 +139,10 @@ class TaskNotificationService
             $body = "Hello {$assignee->name},<br><br>".
                     "The overall status of your assigned task has been updated by {$manager->name}.<br><br>".
                     "<strong>Task Title:</strong> {$task->title}<br>".
-                    "<strong>New Status:</strong> ".ucfirst($newStatus)."<br>".
+                    '<strong>New Status:</strong> '.ucfirst($newStatus).'<br>'.
                     ($comment ? "<strong>Reason/Comment:</strong> {$comment}<br>" : '').
-                    "<strong>Updated At:</strong> ".now()->format('d-m-Y H:i')."<br><br>".
-                    "Please review the task in your workspace.";
+                    '<strong>Updated At:</strong> '.now()->format('d-m-Y H:i').'<br><br>'.
+                    'Please review the task in your workspace.';
 
             self::send($assignee, $title, $body, $channels, [
                 'name' => config('services.whatsapp.templates.status_update', 'task_status_update'),
@@ -154,7 +155,6 @@ class TaskNotificationService
             ]);
         }
     }
-
 
     /**
      * Notify assignees that a task has started.
@@ -357,11 +357,11 @@ class TaskNotificationService
                 $accessToken = config('services.whatsapp.access_token');
 
                 if ($phoneId && $accessToken) {
-                    // Sanitize phone number (remove non-digits)
-                    $phone = preg_replace('/[^0-9]/', '', $user->phone);
-                    // Default to prepend 91 for 10-digit Indian numbers
-                    if (strlen($phone) === 10) {
-                        $phone = '91'.$phone;
+                    $phone = IndianPhone::toWhatsAppE164($user->phone);
+                    if (! $phone) {
+                        Log::warning("Skipping WhatsApp task notification: invalid Indian phone for user {$user->id}.");
+
+                        return;
                     }
 
                     $apiUrl = "https://graph.facebook.com/v19.0/{$phoneId}/messages";

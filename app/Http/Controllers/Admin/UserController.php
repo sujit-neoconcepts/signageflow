@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Role;
 use App\Models\User;
 use App\Rules\NotUsedPassword;
+use App\Support\IndianPhone;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Session;
+use Illuminate\Support\Facades\Validator;
 use Inertia\Inertia;
 use ProtoneMedia\LaravelQueryBuilderInertiaJs\InertiaTable;
 use Spatie\Permission\Models\Permission;
@@ -119,16 +121,29 @@ class UserController extends Controller
      */
     public function store(Request $request)
     {
-        $validationRules = [
+        $input = $request->all();
+        if (! empty($input['phone'])) {
+            $input['phone'] = IndianPhone::normalize((string) $input['phone']);
+        }
+
+        $validator = Validator::make($input, [
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|unique:users,email',
-            'phone' => 'nullable|string|max:20',
+            'phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
             'password' => 'required|string|min:8',
             'roles' => 'required|array|min:1',
             'roles.*.id' => 'required|exists:roles,id',
-        ];
+        ], [
+            'phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
+        ]);
 
-        $request->validate($validationRules);
+        $validator->after(function ($v) use ($input) {
+            $phone10 = (string) ($input['phone'] ?? '');
+            if ($phone10 !== '' && strlen($phone10) === 10 && IndianPhone::findDuplicateUserId($phone10)) {
+                $v->errors()->add('phone', "Mobile number {$phone10} is already registered to another user.");
+            }
+        });
+        $validated = $validator->validate();
 
         $roleIds = collect($request->roles)->pluck('id')->all();
 
@@ -143,7 +158,7 @@ class UserController extends Controller
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
-            'phone' => $request->phone,
+            'phone' => $validated['phone'] ?? null,
             'password' => $request->password,
             'twofa' => $request->twofa,
         ]);
@@ -337,15 +352,28 @@ class UserController extends Controller
             return redirect()->route('user.index')->with(['message' => 'You don\'t have permission to update Super Admin', 'msg_type' => 'danger']);
         }
         $isDirty = false;
-        $validationRules = [
+        $input = $request->all();
+        if (! empty($input['phone'])) {
+            $input['phone'] = IndianPhone::normalize((string) $input['phone']);
+        }
+
+        $validator = Validator::make($input, [
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|unique:users,email,'.$user->id,
-            'phone' => 'nullable|string|max:20',
+            'phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
             'roles' => 'required|array|min:1',
             'roles.*.id' => 'required|exists:roles,id',
-        ];
+        ], [
+            'phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
+        ]);
 
-        $request->validate($validationRules);
+        $validator->after(function ($v) use ($input, $user) {
+            $phone10 = (string) ($input['phone'] ?? '');
+            if ($phone10 !== '' && strlen($phone10) === 10 && IndianPhone::findDuplicateUserId($phone10, $user->id)) {
+                $v->errors()->add('phone', "Mobile number {$phone10} is already registered to another user.");
+            }
+        });
+        $validated = $validator->validate();
 
         $roleIds = collect($request->roles)->pluck('id')->all();
 
@@ -357,7 +385,7 @@ class UserController extends Controller
 
         // Name is read-only in edit mode and cannot be updated.
         $user->email = $request->email;
-        $user->phone = $request->phone;
+        $user->phone = $validated['phone'] ?? null;
         $user->twofa = $request->twofa ? 1 : 0;
 
         if (! empty($request->password)) {
@@ -394,16 +422,31 @@ class UserController extends Controller
     {
         $user = User::find(Auth::user()->id);
 
-        $request->validate([
+        $input = $request->all();
+        if (! empty($input['phone'])) {
+            $input['phone'] = IndianPhone::normalize((string) $input['phone']);
+        }
+
+        $validator = Validator::make($input, [
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|unique:users,email,'.$user->id,
-            'phone' => 'nullable|string|max:20',
+            'phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
             'password' => [new NotUsedPassword],
             'current_password' => 'current_password',
+        ], [
+            'phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
         ]);
+        $validator->after(function ($v) use ($input, $user) {
+            $phone10 = (string) ($input['phone'] ?? '');
+            if ($phone10 !== '' && strlen($phone10) === 10 && IndianPhone::findDuplicateUserId($phone10, $user->id)) {
+                $v->errors()->add('phone', "Mobile number {$phone10} is already registered to another user.");
+            }
+        });
+        $validated = $validator->validate();
+
         $user->name = $request->name;
         $user->email = $request->email;
-        $user->phone = $request->phone;
+        $user->phone = $validated['phone'] ?? null;
         $user->twofa = $request->twofa;
         if ($request->twofa) {
             Session::put('user_2fa', auth()->user()->id);
@@ -471,19 +514,33 @@ class UserController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $request->validate([
+        $input = $request->all();
+        if (! empty($input['phone'])) {
+            $input['phone'] = IndianPhone::normalize((string) $input['phone']);
+        }
+
+        $validator = Validator::make($input, [
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|unique:users,email',
-            'phone' => 'nullable|string|max:20',
+            'phone' => ['nullable', 'regex:/^[1-9]\d{9}$/'],
             'password' => 'required|string|min:8',
+        ], [
+            'phone.regex' => 'Enter a valid 10-digit Indian mobile number (without 0 or +91).',
         ]);
+        $validator->after(function ($v) use ($input) {
+            $phone10 = (string) ($input['phone'] ?? '');
+            if ($phone10 !== '' && strlen($phone10) === 10 && IndianPhone::findDuplicateUserId($phone10)) {
+                $v->errors()->add('phone', "Mobile number {$phone10} is already registered to another user.");
+            }
+        });
+        $validated = $validator->validate();
 
         \DB::beginTransaction();
         try {
             $user = User::create([
                 'name' => $request->name,
                 'email' => $request->email,
-                'phone' => $request->phone,
+                'phone' => $validated['phone'] ?? null,
                 'password' => $request->password,
                 'twofa' => false,
             ]);

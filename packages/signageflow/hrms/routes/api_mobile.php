@@ -4,6 +4,17 @@ use Illuminate\Support\Facades\Route;
 use SignageFlow\Hrms\Http\Controllers\Mobile\AttendanceMobileController;
 use SignageFlow\Hrms\Http\Controllers\Mobile\LeaveMobileController;
 use SignageFlow\Hrms\Http\Controllers\Mobile\PayslipMobileController;
+use SignageFlow\Hrms\Http\Controllers\Mobile\ProfileMobileController;
+
+Route::prefix('profile')->name('profile.')->group(function () {
+    Route::get('/', [ProfileMobileController::class, 'show'])->name('show');
+    Route::post('/', [ProfileMobileController::class, 'update'])->name('update');
+    Route::post('aadhaar-ocr', [ProfileMobileController::class, 'aadhaarOcr'])->name('aadhaarOcr');
+    Route::post('pan-ocr', [ProfileMobileController::class, 'panOcr'])->name('panOcr');
+    Route::get('document/{type}', [ProfileMobileController::class, 'document'])
+        ->whereIn('type', ['avatar', 'aadhaar_front', 'aadhaar_back', 'pan_card', 'bank_proof'])
+        ->name('document');
+});
 
 Route::prefix('attendance')->name('attendance.')->group(function () {
     Route::get('today', [AttendanceMobileController::class, 'today'])->name('today');

@@ -34,11 +34,18 @@ Route::delete('org-hierarchy/{type}/{id}', [OrgHierarchyController::class, 'dest
 // Employee Master
 Route::get('employees/next-code', [EmployeeController::class, 'nextCode'])->name('employees.nextCode');
 Route::get('employees/validation', [EmployeeController::class, 'validation'])->name('employees.validation');
+Route::get('employees/approvals', [EmployeeController::class, 'approvals'])->name('employees.approvals');
 Route::get('employees/import', [EmployeeController::class, 'importView'])->name('employees.import');
 Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');
 Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
 Route::post('employees/bulk-update', [EmployeeController::class, 'bulkUpdate'])->name('employees.bulkUpdate');
+Route::post('employees/aadhaar-ocr', [EmployeeController::class, 'aadhaarOcr'])->name('employees.aadhaarOcr');
 Route::get('employees/{employee}/avatar', [EmployeeController::class, 'avatar'])->name('employees.avatar');
+Route::get('employees/{employee}/document/{type}', [EmployeeController::class, 'document'])
+    ->whereIn('type', ['aadhaar_front', 'aadhaar_back', 'pan_card', 'bank_proof'])
+    ->name('employees.document');
+Route::post('employees/{employee}/approve-profile', [EmployeeController::class, 'approveProfile'])->name('employees.approveProfile');
+Route::post('employees/{employee}/reject-profile', [EmployeeController::class, 'rejectProfile'])->name('employees.rejectProfile');
 Route::resource('employees', EmployeeController::class)->except(['show']);
 
 // HRMS Administration
@@ -78,10 +85,12 @@ Route::post('attendance/maintenance/import-biometric', [AttendanceMaintenanceCon
 Route::get('attendance/adjustments', [AttendanceAdjustmentController::class, 'index'])->name('attendance.adjustments');
 Route::post('attendance/adjustments/apply', [AttendanceAdjustmentController::class, 'applyAdjustment'])->name('attendance.adjustments.apply');
 Route::post('attendance/requests/{attendanceRequest}/act', [AttendanceAdjustmentController::class, 'actOnRequest'])->name('attendance.requests.act');
+Route::post('attendance/requests/{attendanceRequest}/modify', [AttendanceAdjustmentController::class, 'modifyRequest'])->name('attendance.requests.modify');
 Route::post('attendance/ot/{otApproval}/act', [AttendanceAdjustmentController::class, 'actOnOt'])->name('attendance.ot.act');
 Route::post('attendance/days/{attendanceDay}/break', [AttendanceAdjustmentController::class, 'adjustBreak'])->name('attendance.days.break');
 Route::post('attendance/allowances/compute', [AttendanceAdjustmentController::class, 'computeAllowances'])->name('attendance.allowances.compute');
 Route::post('attendance/allowances/{entry}/approve', [AttendanceAdjustmentController::class, 'approveAllowance'])->name('attendance.allowances.approve');
+Route::post('attendance/allowances/{entry}/modify', [AttendanceAdjustmentController::class, 'modifyAllowance'])->name('attendance.allowances.modify');
 
 Route::get('attendance/reports', [AttendanceReportController::class, 'index'])->name('attendance.reports');
 Route::get('attendance/reports/export', [AttendanceReportController::class, 'export'])->name('attendance.reports.export');

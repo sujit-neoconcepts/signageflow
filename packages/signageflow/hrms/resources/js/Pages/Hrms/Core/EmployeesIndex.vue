@@ -10,6 +10,7 @@ import {
     mdiUpload,
     mdiDownload,
     mdiAlertCircleOutline,
+    mdiAccountCheck,
 } from "@mdi/js";
 import LayoutAuthenticated from "@/layouts/LayoutAuthenticated.vue";
 import SectionMain from "@/components/SectionMain.vue";
@@ -33,7 +34,18 @@ const props = defineProps({
         type: Object,
         default: () => ({}),
     },
+    pendingApprovalsCount: {
+        type: Number,
+        default: 0,
+    },
 });
+
+const profileBadgeClass = (status) => {
+    if (status === "approved") return "bg-emerald-100 text-emerald-800";
+    if (status === "submitted") return "bg-amber-100 text-amber-800";
+    if (status === "rejected") return "bg-rose-100 text-rose-800";
+    return "bg-slate-100 text-slate-700";
+};
 
 const delselect = ref(0);
 const isModalDangerActive = ref(false);
@@ -57,6 +69,16 @@ const deleteEmployee = () => {
         <SectionMain>
             <SectionTitleLineWithButton :icon="mdiAccountBoxMultiple" title="Employees" main>
                 <div class="flex flex-wrap items-center">
+                    <Link :href="route('hrms.employees.approvals')" v-if="can('hrmsEmployee_list')">
+                        <BaseButton
+                            class="m-1"
+                            :icon="mdiAccountCheck"
+                            :color="pendingApprovalsCount > 0 ? 'warning' : 'white'"
+                            rounded-full
+                            small
+                            :label="`Profile Approvals (${pendingApprovalsCount})`"
+                        />
+                    </Link>
                     <Link :href="route('hrms.employees.validation')" v-if="can('hrmsEmployee_list')">
                         <BaseButton class="m-1" :icon="mdiAlertCircleOutline" color="warning" rounded-full small label="Validation" />
                     </Link>
@@ -85,10 +107,18 @@ const deleteEmployee = () => {
             <CardBox has-table>
                 <Table :resource="employees" :resourceNeo="resourceNeo">
                     <template #cell(user_email)="{ item: emp }">
-                        <span>{{ emp.user_email ?? "Kiosk Only" }}</span>
+                        <span>{{ emp.user_email ?? emp.user_phone ?? "Kiosk Only" }}</span>
                     </template>
                     <template #cell(employment_status)="{ item: emp }">
                         <span class="uppercase text-xs font-semibold">{{ emp.employment_status }}</span>
+                    </template>
+                    <template #cell(profile_status)="{ item: emp }">
+                        <span
+                            class="px-2 py-0.5 rounded-full uppercase text-[11px] font-semibold"
+                            :class="profileBadgeClass(emp.profile_status)"
+                        >
+                            {{ emp.profile_status ?? "approved" }}
+                        </span>
                     </template>
                     <template #cell(actions)="{ item: emp }">
                         <Link

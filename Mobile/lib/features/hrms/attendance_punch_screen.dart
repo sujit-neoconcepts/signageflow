@@ -1,13 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../core/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../shared/utils/formatters.dart';
 import '../../shared/widgets/common_widgets.dart';
+import 'today_clocking_card.dart';
 
 class AttendancePunchScreen extends StatefulWidget {
   const AttendancePunchScreen({super.key, required this.api});
@@ -19,8 +16,8 @@ class AttendancePunchScreen extends StatefulWidget {
 }
 
 class AttendancePunchScreenState extends State<AttendancePunchScreen> {
+  final _clockingKey = GlobalKey<TodayClockingCardState>();
   bool _loading = true;
-  bool _punching = false;
   String? _error;
   Map<String, dynamic> _today = {};
   List<dynamic> _history = [];
@@ -32,7 +29,12 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
     _load();
   }
 
-  Future<void> refresh() => _load();
+  Future<void> refresh() async {
+    await Future.wait([
+      _load(),
+      _clockingKey.currentState?.refresh() ?? Future.value(),
+    ]);
+  }
 
   Future<void> _load() async {
     if (!mounted) return;
@@ -41,12 +43,10 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
       _error = null;
     });
     try {
-      final todayRes = await widget.api.getJson('/hrms/attendance/today');
       final histRes = await widget.api.getJson('/hrms/attendance/history');
       final reqRes = await widget.api.getJson('/hrms/attendance/requests');
       if (!mounted) return;
       setState(() {
-        _today = todayRes;
         _history = (histRes['days'] as List<dynamic>?) ?? [];
         _requests = (reqRes['requests'] as List<dynamic>?) ?? [];
       });
@@ -55,73 +55,6 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<Position> _resolvePosition() async {
-    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      throw Exception('Location services are disabled. Please enable GPS.');
-    }
-    var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-    if (permission == LocationPermission.denied ||
-        permission == LocationPermission.deniedForever) {
-      throw Exception('Location permission is required for GPS attendance.');
-    }
-    return Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-    );
-  }
-
-  Future<void> _punch(String direction) async {
-    setState(() => _punching = true);
-    try {
-      final pos = await _resolvePosition();
-      final emp = (_today['employee'] as Map<String, dynamic>?) ?? {};
-      File? selfieFile;
-      if (emp['selfie_required'] == true) {
-        final picked = await ImagePicker().pickImage(
-          source: ImageSource.camera,
-          preferredCameraDevice: CameraDevice.front,
-          maxWidth: 1024,
-          maxHeight: 1024,
-          imageQuality: 70,
-        );
-        if (picked == null) {
-          throw Exception('Selfie capture is required for attendance.');
-        }
-        selfieFile = File(picked.path);
-      }
-
-      final res = await widget.api.multipartSingleFile(
-        '/hrms/attendance/punch',
-        {
-          'direction': direction,
-          'latitude': pos.latitude.toString(),
-          'longitude': pos.longitude.toString(),
-        },
-        'selfie',
-        selfieFile,
-      );
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res['message']?.toString() ?? 'Punch saved')),
-      );
-      await _load();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: Colors.red,
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _punching = false);
     }
   }
 
@@ -405,12 +338,8 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final shift = (_today['shift'] as Map<String, dynamic>?) ?? {};
-    final summary = (_today['today_summary'] as Map<String, dynamic>?) ?? {};
-    final punches = (_today['punches'] as List<dynamic>?) ?? [];
-
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: refresh,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -420,62 +349,11 @@ class AttendancePunchScreenState extends State<AttendancePunchScreen> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(_error!, style: const TextStyle(color: Colors.red)),
             ),
-          AppPanel(
-            title: 'Today Clocking',
-            trailing: AppPill(
-              text: (summary['status'] ?? 'not_punched').toString().toUpperCase(),
-              color: appAccent,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (shift.isNotEmpty)
-                  Text(
-                    'Shift: ${shift['name']} (${shift['start_time']} - ${shift['end_time']})',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                const SizedBox(height: 6),
-                Text(
-                  'In: ${summary['first_in'] ?? '--:--'}  •  Out: ${summary['last_out'] ?? '--:--'}',
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _punching ? null : () => _punch('in'),
-                        icon: const Icon(Icons.login_rounded),
-                        label: const Text('Punch In'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: _punching ? null : () => _punch('out'),
-                        icon: const Icon(Icons.logout_rounded),
-                        label: const Text('Punch Out'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _openRegularizationSheet,
-                  icon: const Icon(Icons.edit_calendar_rounded),
-                  label: const Text('Request Regularization'),
-                ),
-                if (punches.isNotEmpty) ...[
-                  const Divider(height: 20),
-                  ...punches.map(
-                    (p) => Text(
-                      '• ${p['direction'].toString().toUpperCase()} at ${p['punched_at']} (${p['channel']})'
-                      '${p['is_out_of_geofence'] == true ? ' [Outside Geofence]' : ''}',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+          TodayClockingCard(
+            key: _clockingKey,
+            api: widget.api,
+            onDataLoaded: (data) => _today = data,
+            onRegularize: _openRegularizationSheet,
           ),
           AppPanel(
             title: 'Monthly Attendance Log',

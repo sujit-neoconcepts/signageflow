@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { Head, router } from "@inertiajs/vue3";
 import { mdiFileExcel, mdiDownload } from "@mdi/js";
 import LayoutAuthenticated from "@/layouts/LayoutAuthenticated.vue";
@@ -12,13 +12,17 @@ const props = defineProps({
     reportType: String,
     fromDate: String,
     toDate: String,
+    month: Number,
+    year: Number,
     filters: Object,
     columns: Array,
     rows: Array,
+    companies: Array,
     departments: Array,
 });
 
 const reportOptions = [
+    { key: "monthly_attendance", label: "Monthly Attendance" },
     { key: "daily_attendance", label: "Daily Attendance" },
     { key: "muster", label: "Attendance Muster" },
     { key: "consolidated_monthly", label: "Consolidated Monthly" },
@@ -37,11 +41,29 @@ const reportOptions = [
     { key: "regularization", label: "Regularization Report" },
 ];
 
+const monthNames = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+];
+
 const state = ref({
     report: props.reportType,
     from_date: props.fromDate,
     to_date: props.toDate,
+    month: props.month ?? (new Date().getMonth() + 1),
+    year: props.year ?? new Date().getFullYear(),
+    company_id: props.filters?.company_id ?? "",
     department_id: props.filters?.department_id ?? "",
+});
+
+const isMonthlyReport = computed(() =>
+    ["monthly_attendance", "consolidated_monthly", "monthly_ot"].includes(state.value.report)
+);
+
+const filteredDepartments = computed(() => {
+    const all = props.departments || [];
+    if (!state.value.company_id) return all;
+    return all.filter((d) => !d.company_id || String(d.company_id) === String(state.value.company_id));
 });
 
 const run = () => router.get(route("hrms.attendance.reports"), state.value, { preserveState: true });
@@ -56,15 +78,27 @@ const run = () => router.get(route("hrms.attendance.reports"), state.value, { pr
             </SectionTitleLineWithButton>
 
             <CardBox class="mb-4">
-                <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
+                <div class="grid grid-cols-1 md:grid-cols-6 gap-3">
                     <select v-model="state.report" class="rounded border-slate-300 dark:bg-slate-800 text-sm">
                         <option v-for="o in reportOptions" :key="o.key" :value="o.key">{{ o.label }}</option>
                     </select>
-                    <input v-model="state.from_date" type="date" class="rounded border-slate-300 dark:bg-slate-800 text-sm" />
-                    <input v-model="state.to_date" type="date" class="rounded border-slate-300 dark:bg-slate-800 text-sm" />
+                    <select v-model="state.company_id" class="rounded border-slate-300 dark:bg-slate-800 text-sm">
+                        <option value="">All Companies</option>
+                        <option v-for="c in companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+                    </select>
+                    <template v-if="isMonthlyReport">
+                        <select v-model="state.month" class="rounded border-slate-300 dark:bg-slate-800 text-sm">
+                            <option v-for="(label, idx) in monthNames" :key="idx + 1" :value="idx + 1">{{ label }}</option>
+                        </select>
+                        <input v-model="state.year" type="number" class="rounded border-slate-300 dark:bg-slate-800 text-sm" />
+                    </template>
+                    <template v-else>
+                        <input v-model="state.from_date" type="date" class="rounded border-slate-300 dark:bg-slate-800 text-sm" />
+                        <input v-model="state.to_date" type="date" class="rounded border-slate-300 dark:bg-slate-800 text-sm" />
+                    </template>
                     <select v-model="state.department_id" class="rounded border-slate-300 dark:bg-slate-800 text-sm">
                         <option value="">All Departments</option>
-                        <option v-for="d in departments" :key="d.id" :value="d.id">{{ d.name }}</option>
+                        <option v-for="d in filteredDepartments" :key="d.id" :value="d.id">{{ d.name }}</option>
                     </select>
                     <BaseButton label="Generate" color="info" @click="run" />
                 </div>

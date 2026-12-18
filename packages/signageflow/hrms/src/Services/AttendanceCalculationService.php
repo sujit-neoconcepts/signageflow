@@ -16,6 +16,22 @@ use SignageFlow\Hrms\Models\Shift;
 
 class AttendanceCalculationService
 {
+    public static function formatMinutes(?int $minutes): string
+    {
+        $m = max(0, (int) ($minutes ?? 0));
+
+        return sprintf('%02d:%02d', intdiv($m, 60), $m % 60);
+    }
+
+    public static function parseHoursMinutesToMinutes(?string $hhmm): ?int
+    {
+        if (! $hhmm || ! preg_match('/^(\d{1,2}):(\d{2})$/', trim($hhmm), $m)) {
+            return null;
+        }
+
+        return ((int) $m[1] * 60) + (int) $m[2];
+    }
+
     public function resolveShiftForDate(Employee $employee, Carbon $date): ?Shift
     {
         $dateStr = $date->toDateString();
@@ -151,10 +167,18 @@ class AttendanceCalculationService
                             $earlyOutMinutes = (int) $lastOut->diffInMinutes($shiftEnd);
                         }
                     }
+                }
 
-                    if ($shift->ot_eligible && $workedMinutes > ($shift->full_day_minutes + $shift->ot_min_threshold_minutes)) {
-                        $overtimeMinutes = $workedMinutes - $shift->full_day_minutes;
-                    }
+                $otEligible = ! in_array($employee->ot_type, ['vip', 'none'], true)
+                    && ($shift ? (bool) $shift->ot_eligible : true);
+                $fullDayMinutes = ($shift && $shift->full_day_minutes > 0)
+                    ? (int) $shift->full_day_minutes
+                    : (self::parseHoursMinutesToMinutes($employee->hours_per_day)
+                        ?? (int) config('hrms.attendance.default_full_day_minutes', 480));
+                $otThreshold = $shift ? (int) $shift->ot_min_threshold_minutes : 30;
+
+                if ($otEligible && $fullDayMinutes > 0 && $workedMinutes > ($fullDayMinutes + $otThreshold)) {
+                    $overtimeMinutes = $workedMinutes - $fullDayMinutes;
                 }
             }
 
@@ -221,6 +245,10 @@ class AttendanceCalculationService
                         'computed_ot_minutes' => $overtimeMinutes,
                     ]
                 );
+            } else {
+                OvertimeApproval::where('attendance_day_id', $day->id)
+                    ->where('approval_status', 'pending')
+                    ->update(['computed_ot_minutes' => 0]);
             }
 
             return $day;

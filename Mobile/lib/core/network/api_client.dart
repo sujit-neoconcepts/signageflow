@@ -37,7 +37,26 @@ class ApiClient {
   Map<String, String> get headers => {
     'Accept': 'application/json',
     'Authorization': 'Bearer $token',
+    'ngrok-skip-browser-warning': 'true',
   };
+
+  String resolveUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return trimmed;
+    final parsed = Uri.tryParse(trimmed);
+    final clientBase = Uri.tryParse(baseUrl);
+    if (parsed == null || clientBase == null) return trimmed;
+    if (!parsed.hasScheme) {
+      return clientBase.resolveUri(parsed).toString();
+    }
+    return Uri(
+      scheme: clientBase.scheme,
+      host: clientBase.host,
+      port: clientBase.hasPort ? clientBase.port : null,
+      path: parsed.path,
+      query: parsed.hasQuery ? parsed.query : null,
+    ).toString();
+  }
 
   Future<Map<String, dynamic>> getJson(
     String path, [
@@ -82,6 +101,29 @@ class ApiClient {
         );
       }
       final response = await http.Response.fromStream(await request.send());
+      return _decode(response);
+    } catch (e) {
+      throw _handleError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> multipartNamedFiles(
+    String path,
+    Map<String, String> fields,
+    Map<String, File> files, {
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    try {
+      final request = http.MultipartRequest('POST', uri(path))
+        ..headers.addAll(headers)
+        ..fields.addAll(fields);
+      for (final entry in files.entries) {
+        request.files.add(
+          await http.MultipartFile.fromPath(entry.key, entry.value.path),
+        );
+      }
+      final streamed = await request.send().timeout(timeout);
+      final response = await http.Response.fromStream(streamed);
       return _decode(response);
     } catch (e) {
       throw _handleError(e);

@@ -66,6 +66,9 @@ class HrmsDefaultPresetsSeeder extends Seeder
             ['event_key' => 'leave_status_changed', 'name' => 'Leave Approved / Rejected', 'subject_template' => 'Leave Request {{status}}', 'body_template' => 'Your {{leave_type}} request ({{start_date}} to {{end_date}}) has been {{status}}.'],
             ['event_key' => 'attendance_regularized', 'name' => 'Attendance Regularization Update', 'subject_template' => 'Attendance Regularization {{status}}', 'body_template' => 'Your attendance regularization for {{date}} has been {{status}}.'],
             ['event_key' => 'payslip_published', 'name' => 'Payslip Published', 'subject_template' => 'Payslip Available: {{period}}', 'body_template' => 'Your payslip for {{period}} (Net Pay: INR {{net_wages}}) is now published.'],
+            ['event_key' => 'employee_credentials', 'name' => 'Employee Login Credentials', 'subject_template' => 'Welcome to SignageFlow — Your Login Details ({{emp_code}})', 'body_template' => 'Hello {{employee_name}}, your SignageFlow account is ready. Login ID: {{login_id}}, Password: {{password}}. Please sign in on the mobile app to mark attendance and complete your profile.'],
+            ['event_key' => 'profile_approved', 'name' => 'Employee Profile Approved', 'subject_template' => 'Profile Approved ({{emp_code}})', 'body_template' => 'Hello {{employee_name}}, your onboarding profile has been verified and approved by HR.'],
+            ['event_key' => 'profile_rejected', 'name' => 'Employee Profile Changes Requested', 'subject_template' => 'Action Required: Profile Review ({{emp_code}})', 'body_template' => 'Hello {{employee_name}}, HR requested updates to your profile: {{reason}}. Please update and resubmit in the mobile app.'],
         ];
 
         foreach ($templates as $tpl) {

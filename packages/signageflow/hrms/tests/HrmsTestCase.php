@@ -31,7 +31,9 @@ abstract class HrmsTestCase extends BaseTestCase
             Schema::create('users', function (Blueprint $table) {
                 $table->id();
                 $table->string('name');
-                $table->string('email')->unique();
+                $table->string('email')->nullable()->unique();
+                $table->string('phone', 30)->nullable();
+                $table->boolean('twofa')->default(false);
                 $table->string('password')->default('');
                 $table->timestamps();
             });

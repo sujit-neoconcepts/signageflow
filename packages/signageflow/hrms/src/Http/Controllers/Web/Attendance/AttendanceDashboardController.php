@@ -9,14 +9,17 @@ use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use SignageFlow\Hrms\Models\AttendanceDay;
+use SignageFlow\Hrms\Models\AttendancePunch;
 use SignageFlow\Hrms\Models\AttendanceRequest;
 use SignageFlow\Hrms\Models\Category;
+use SignageFlow\Hrms\Models\Company;
 use SignageFlow\Hrms\Models\Department;
 use SignageFlow\Hrms\Models\Designation;
 use SignageFlow\Hrms\Models\Employee;
 use SignageFlow\Hrms\Models\ExtraClassification;
 use SignageFlow\Hrms\Models\Section;
 use SignageFlow\Hrms\Models\Shift;
+use SignageFlow\Hrms\Services\AttendanceCalculationService;
 
 class AttendanceDashboardController extends Controller
 {
@@ -114,6 +117,68 @@ class AttendanceDashboardController extends Controller
             'other' => $activeEmployees->whereNotIn('gender', ['male', 'female'])->count(),
         ];
 
+        $statusRosters = [
+            'present' => $activeEmployees->filter(function (Employee $emp) use ($days) {
+                $d = $days->get($emp->id);
+
+                return $d && in_array($d->status, ['present', 'half_day', 'fwa'], true);
+            })->map(fn (Employee $emp) => [
+                'id' => $emp->id,
+                'emp_code' => $emp->emp_code,
+                'full_name' => $emp->full_name,
+                'department' => $emp->department?->name,
+                'status' => $days->get($emp->id)?->status,
+                'in_time' => $days->get($emp->id)?->first_in_at?->format('H:i'),
+                'out_time' => $days->get($emp->id)?->last_out_at?->format('H:i'),
+                'worked_hm' => AttendanceCalculationService::formatMinutes($days->get($emp->id)?->worked_minutes),
+            ])->values(),
+            'absent' => $absentRoster,
+            'on_leave' => $activeEmployees->filter(function (Employee $emp) use ($days) {
+                $d = $days->get($emp->id);
+
+                return $d && $d->status === 'on_leave';
+            })->map(fn (Employee $emp) => [
+                'id' => $emp->id,
+                'emp_code' => $emp->emp_code,
+                'full_name' => $emp->full_name,
+                'department' => $emp->department?->name,
+                'leave_code' => $days->get($emp->id)?->leave_code,
+            ])->values(),
+        ];
+
+        $geoPunches = AttendancePunch::with(['employee:id,emp_code,full_name,department_id', 'employee.department:id,name', 'workLocation:id,name'])
+            ->whereIn('employee_id', $empIds)
+            ->whereDate('punch_date', $date)
+            ->where('status', '!=', 'rejected')
+            ->latest('punched_at')
+            ->get()
+            ->map(function (AttendancePunch $p) {
+                $hasCoords = $p->latitude !== null && $p->longitude !== null;
+                $lat = $hasCoords ? (string) $p->latitude : null;
+                $lng = $hasCoords ? (string) $p->longitude : null;
+                $geoStatus = ! $hasCoords
+                    ? 'No GPS'
+                    : ($p->is_out_of_geofence ? 'Outside Geofence' : 'Inside Geofence');
+
+                return [
+                    'id' => $p->id,
+                    'employee_id' => $p->employee_id,
+                    'emp_code' => $p->employee?->emp_code,
+                    'full_name' => $p->employee?->full_name,
+                    'department' => $p->employee?->department?->name,
+                    'work_location' => $p->workLocation?->name ?? '-',
+                    'channel' => $p->channel,
+                    'direction' => $p->direction,
+                    'punched_at' => $p->punched_at?->format('H:i:s'),
+                    'latitude' => $lat,
+                    'longitude' => $lng,
+                    'google_maps_url' => $hasCoords ? "https://maps.google.com/?q={$lat},{$lng}" : null,
+                    'distance_meters' => $p->distance_meters,
+                    'geofence_status' => $geoStatus,
+                    'is_out_of_geofence' => (bool) $p->is_out_of_geofence,
+                ];
+            })->values();
+
         return Inertia::render('Hrms/Attendance/Dashboard', [
             'date' => $date,
             'filters' => $orgFilters,
@@ -129,11 +194,14 @@ class AttendanceDashboardController extends Controller
                 'pending_approvals' => $pendingApprovals,
             ],
             'absentRoster' => $absentRoster,
+            'statusRosters' => $statusRosters,
+            'geoPunches' => $geoPunches,
             'shiftChart' => $shiftChart,
             'lateComers' => $lateComers,
             'genderBreakdown' => $genderBreakdown,
             'orgOptions' => [
-                'departments' => Department::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+                'companies' => Company::where('is_active', true)->where('is_employer', true)->orderBy('name')->get(['id', 'name']),
+                'departments' => Department::where('is_active', true)->orderBy('name')->get(['id', 'name', 'company_id']),
                 'sections' => Section::where('is_active', true)->orderBy('name')->get(['id', 'name']),
                 'designations' => Designation::where('is_active', true)->orderBy('name')->get(['id', 'name']),
                 'categories' => Category::where('is_active', true)->orderBy('name')->get(['id', 'name']),
@@ -147,29 +215,60 @@ class AttendanceDashboardController extends Controller
         $date = Carbon::parse($request->input('date', now()->toDateString()))->toDateString();
         $orgFilters = $request->only(['company_id', 'department_id', 'section_id', 'designation_id', 'category_id', 'extra_classification_id']);
 
-        $employees = Employee::active()->filterByOrg($orgFilters)->with(['department', 'designation'])->orderBy('emp_code')->get();
-        $days = AttendanceDay::whereIn('employee_id', $employees->pluck('id'))->whereDate('attendance_date', $date)->get()->keyBy('employee_id');
+        $employees = Employee::active()->filterByOrg($orgFilters)->with(['company', 'department', 'designation'])->orderBy('emp_code')->get();
+        $empIds = $employees->pluck('id');
+        $days = AttendanceDay::whereIn('employee_id', $empIds)->whereDate('attendance_date', $date)->get()->keyBy('employee_id');
+        $punchesByEmp = AttendancePunch::whereIn('employee_id', $empIds)
+            ->whereDate('punch_date', $date)
+            ->where('status', '!=', 'rejected')
+            ->orderBy('punched_at')
+            ->get()
+            ->groupBy('employee_id');
 
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
-        $sheet->fromArray(['Date', 'Emp Code', 'Name', 'Department', 'Status', 'In', 'Out', 'Worked Mins', 'Late Mins', 'Early Out Mins', 'OT Mins'], null, 'A1');
+        $sheet->fromArray([
+            'Date', 'Emp Code', 'Name', 'Company', 'Department', 'Status',
+            'In', 'Out', 'Worked (HH:MM)', 'Late (HH:MM)', 'Early Out (HH:MM)', 'OT (HH:MM)',
+            'Latitude', 'Longitude', 'Google Maps Link', 'Geofence Status',
+        ], null, 'A1');
 
         $row = 2;
         foreach ($employees as $emp) {
             $d = $days->get($emp->id);
+            $empPunches = $punchesByEmp->get($emp->id, collect());
+            $geoPunch = $empPunches->first(fn ($p) => $p->latitude !== null && $p->longitude !== null) ?? $empPunches->first();
+            $hasCoords = $geoPunch && $geoPunch->latitude !== null && $geoPunch->longitude !== null;
+            $lat = $hasCoords ? (string) $geoPunch->latitude : '';
+            $lng = $hasCoords ? (string) $geoPunch->longitude : '';
+            $mapsUrl = $hasCoords ? "https://maps.google.com/?q={$lat},{$lng}" : '';
+            $geoStatus = ! $hasCoords
+                ? 'No GPS'
+                : ($empPunches->contains('is_out_of_geofence', true) ? 'Outside Geofence' : 'Inside Geofence');
+
             $sheet->fromArray([
                 $date,
                 $emp->emp_code,
                 $emp->full_name,
+                $emp->company?->name,
                 $emp->department?->name,
                 $d?->status ?? 'absent',
                 $d?->first_in_at?->format('H:i'),
                 $d?->last_out_at?->format('H:i'),
-                $d?->worked_minutes ?? 0,
-                $d?->late_minutes ?? 0,
-                $d?->early_out_minutes ?? 0,
-                $d?->overtime_minutes ?? 0,
-            ], null, 'A'.$row++);
+                AttendanceCalculationService::formatMinutes($d?->worked_minutes ?? 0),
+                AttendanceCalculationService::formatMinutes($d?->late_minutes ?? 0),
+                AttendanceCalculationService::formatMinutes($d?->early_out_minutes ?? 0),
+                AttendanceCalculationService::formatMinutes($d?->overtime_minutes ?? 0),
+                $lat,
+                $lng,
+                $mapsUrl,
+                $geoStatus,
+            ], null, 'A'.$row);
+
+            if ($mapsUrl !== '') {
+                $sheet->getCell('O'.$row)->getHyperlink()->setUrl($mapsUrl);
+            }
+            $row++;
         }
 
         return response()->streamDownload(function () use ($spreadsheet) {

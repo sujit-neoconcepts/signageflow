@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../shared/utils/formatters.dart';
+import 'complete_profile_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({
@@ -10,11 +11,13 @@ class ProfileScreen extends StatefulWidget {
     required this.api,
     this.initialUser,
     required this.onLogout,
+    this.onProfileUpdated,
   });
 
   final ApiClient api;
   final Map<String, dynamic>? initialUser;
   final VoidCallback onLogout;
+  final VoidCallback? onProfileUpdated;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -71,6 +74,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final empCode = (user['emp_code'] ?? '').toString().trim();
     final employee = user['employee'] as Map<String, dynamic>?;
     final permissions = (user['permissions'] as Map<String, dynamic>?) ?? {};
+    final profileStatus = (user['profile_status'] ?? employee?['profile_status'] ?? '').toString().trim();
+    final rejectionReason = (user['profile_rejection_reason'] ?? employee?['profile_rejection_reason'] ?? '').toString().trim();
 
     return Scaffold(
       appBar: AppBar(
@@ -250,6 +255,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 16),
+              _ProfileStatusCard(
+                status: profileStatus.isEmpty ? 'pending' : profileStatus,
+                rejectionReason: rejectionReason,
+                onOpenCompleteProfile: () async {
+                  await Navigator.push<bool>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CompleteProfileScreen(api: widget.api),
+                    ),
+                  );
+                  await _refresh();
+                  widget.onProfileUpdated?.call();
+                },
+              ),
             ],
             const SizedBox(height: 16),
             _SectionCard(
@@ -427,6 +447,133 @@ class _AccessChip extends StatelessWidget {
               fontSize: 12,
               fontWeight: FontWeight.w700,
               color: enabled ? const Color(0xFF065F46) : Colors.blueGrey,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileStatusCard extends StatelessWidget {
+  const _ProfileStatusCard({
+    required this.status,
+    required this.rejectionReason,
+    required this.onOpenCompleteProfile,
+  });
+
+  final String status;
+  final String rejectionReason;
+  final VoidCallback onOpenCompleteProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    final normalized = status.toLowerCase();
+    final isRejected = normalized == 'rejected';
+    final isSubmitted = normalized == 'submitted';
+    final isApproved = normalized == 'approved';
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color accentColor;
+    final IconData icon;
+    final String title;
+    final String subtitle;
+    final String buttonLabel;
+
+    if (isApproved) {
+      bgColor = const Color(0xFFECFDF5);
+      borderColor = const Color(0xFFA7F3D0);
+      accentColor = const Color(0xFF047857);
+      icon = Icons.verified_rounded;
+      title = 'Onboarding Profile Approved';
+      subtitle = 'Your employee onboarding profile has been verified by HR.';
+      buttonLabel = 'View Submitted Profile';
+    } else if (isSubmitted) {
+      bgColor = const Color(0xFFEFF6FF);
+      borderColor = const Color(0xFFBFDBFE);
+      accentColor = const Color(0xFF1D4ED8);
+      icon = Icons.hourglass_top_rounded;
+      title = 'Profile Awaiting HR Approval';
+      subtitle = 'Your profile is submitted and locked while HR reviews your details.';
+      buttonLabel = 'View Submitted Profile';
+    } else if (isRejected) {
+      bgColor = const Color(0xFFFEF2F2);
+      borderColor = const Color(0xFFFECACA);
+      accentColor = const Color(0xFFB91C1C);
+      icon = Icons.error_outline_rounded;
+      title = 'Profile Returned by HR';
+      subtitle = rejectionReason.isNotEmpty
+          ? 'Reason: $rejectionReason'
+          : 'Please update the requested information and resubmit.';
+      buttonLabel = 'Update & Resubmit Profile';
+    } else {
+      bgColor = const Color(0xFFFFFBEB);
+      borderColor = const Color(0xFFFDE68A);
+      accentColor = const Color(0xFFB45309);
+      icon = Icons.assignment_late_outlined;
+      title = 'Complete Your Onboarding Profile';
+      subtitle = 'You can punch attendance now, please complete your KYC, bank, and family details.';
+      buttonLabel = 'Complete Profile';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: accentColor, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: accentColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.35,
+              color: Colors.blueGrey.shade800,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: accentColor,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: onOpenCompleteProfile,
+              icon: Icon(
+                isSubmitted || isApproved
+                    ? Icons.visibility_outlined
+                    : Icons.edit_document,
+                size: 18,
+              ),
+              label: Text(
+                buttonLabel,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
           ),
         ],

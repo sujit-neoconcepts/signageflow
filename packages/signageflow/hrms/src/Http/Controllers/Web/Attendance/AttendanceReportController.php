@@ -11,9 +11,11 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use SignageFlow\Hrms\Models\AttendanceDay;
 use SignageFlow\Hrms\Models\AttendancePunch;
 use SignageFlow\Hrms\Models\AttendanceRequest;
+use SignageFlow\Hrms\Models\Company;
 use SignageFlow\Hrms\Models\Department;
 use SignageFlow\Hrms\Models\Employee;
 use SignageFlow\Hrms\Models\WorkLocation;
+use SignageFlow\Hrms\Services\AttendanceCalculationService;
 
 class AttendanceReportController extends Controller
 {
@@ -26,8 +28,18 @@ class AttendanceReportController extends Controller
     public function index(Request $request)
     {
         $reportType = $request->input('report', 'daily_attendance');
-        $from = Carbon::parse($request->input('from_date', now()->startOfMonth()->toDateString()))->toDateString();
-        $to = Carbon::parse($request->input('to_date', now()->toDateString()))->toDateString();
+        $month = $request->integer('month', now()->month);
+        $year = $request->integer('year', now()->year);
+
+        if (in_array($reportType, ['monthly_attendance', 'consolidated_monthly', 'monthly_ot'], true) && $request->filled('month')) {
+            $monthStart = Carbon::create($year, $month, 1)->startOfMonth();
+            $from = $monthStart->toDateString();
+            $to = $monthStart->copy()->endOfMonth()->toDateString();
+        } else {
+            $from = Carbon::parse($request->input('from_date', now()->startOfMonth()->toDateString()))->toDateString();
+            $to = Carbon::parse($request->input('to_date', now()->toDateString()))->toDateString();
+        }
+
         $orgFilters = $request->only(['company_id', 'department_id', 'section_id', 'designation_id', 'category_id', 'extra_classification_id']);
 
         $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'));
@@ -36,10 +48,13 @@ class AttendanceReportController extends Controller
             'reportType' => $reportType,
             'fromDate' => $from,
             'toDate' => $to,
+            'month' => $month,
+            'year' => $year,
             'filters' => $orgFilters,
             'columns' => $data['columns'],
             'rows' => $data['rows'],
-            'departments' => Department::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'companies' => Company::where('is_active', true)->where('is_employer', true)->orderBy('name')->get(['id', 'name']),
+            'departments' => Department::where('is_active', true)->orderBy('name')->get(['id', 'name', 'company_id']),
             'employees' => Employee::active()->orderBy('full_name')->get(['id', 'emp_code', 'full_name']),
         ]);
     }
@@ -47,8 +62,18 @@ class AttendanceReportController extends Controller
     public function export(Request $request)
     {
         $reportType = $request->input('report', 'daily_attendance');
-        $from = Carbon::parse($request->input('from_date', now()->startOfMonth()->toDateString()))->toDateString();
-        $to = Carbon::parse($request->input('to_date', now()->toDateString()))->toDateString();
+        $month = $request->integer('month', now()->month);
+        $year = $request->integer('year', now()->year);
+
+        if (in_array($reportType, ['monthly_attendance', 'consolidated_monthly', 'monthly_ot'], true) && $request->filled('month')) {
+            $monthStart = Carbon::create($year, $month, 1)->startOfMonth();
+            $from = $monthStart->toDateString();
+            $to = $monthStart->copy()->endOfMonth()->toDateString();
+        } else {
+            $from = Carbon::parse($request->input('from_date', now()->startOfMonth()->toDateString()))->toDateString();
+            $to = Carbon::parse($request->input('to_date', now()->toDateString()))->toDateString();
+        }
+
         $orgFilters = $request->only(['company_id', 'department_id', 'section_id', 'designation_id', 'category_id', 'extra_classification_id']);
 
         $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'));
@@ -128,36 +153,38 @@ class AttendanceReportController extends Controller
             ];
         }
 
-        if (in_array($reportType, ['consolidated_monthly', 'department_attendance', 'working_hours_summary', 'monthly_ot'], true)) {
-            $days = AttendanceDay::with('employee.department')
+        if (in_array($reportType, ['monthly_attendance', 'consolidated_monthly', 'department_attendance', 'working_hours_summary', 'monthly_ot'], true)) {
+            $days = AttendanceDay::with(['employee.company', 'employee.department'])
                 ->whereIn('employee_id', $empIds)
                 ->whereBetween('attendance_date', [$from, $to])
                 ->get()
                 ->groupBy('employee_id');
 
             return [
-                'columns' => ['Emp Code', 'Employee', 'Department', 'Present', 'Absent', 'Half Day', 'Leave', 'Late Days', 'Worked Hrs', 'Approved OT Hrs'],
+                'columns' => ['Emp Code', 'Employee', 'Company', 'Department', 'Present', 'Absent', 'Half Day', 'Leave', 'Late Days', 'Worked (HH:MM)', 'Computed OT (HH:MM)', 'Approved OT (HH:MM)'],
                 'rows' => $days->map(function ($group) {
                     $emp = $group->first()->employee;
 
                     return [
                         $emp?->emp_code,
                         $emp?->full_name,
-                        $emp?->department?->name,
+                        $emp?->company?->name ?? '-',
+                        $emp?->department?->name ?? '-',
                         $group->whereIn('status', ['present', 'fwa'])->count(),
                         $group->where('status', 'absent')->count(),
                         $group->where('status', 'half_day')->count(),
                         $group->where('status', 'on_leave')->count(),
                         $group->where('is_late', true)->count(),
-                        round($group->sum('worked_minutes') / 60, 2),
-                        round($group->sum('approved_overtime_minutes') / 60, 2),
+                        AttendanceCalculationService::formatMinutes((int) $group->sum('worked_minutes')),
+                        AttendanceCalculationService::formatMinutes((int) $group->sum('overtime_minutes')),
+                        AttendanceCalculationService::formatMinutes((int) $group->sum('approved_overtime_minutes')),
                     ];
                 })->values()->all(),
             ];
         }
 
         // Default: daily_attendance, muster, individual, day_wise_ot, break_reports, attendance_problem
-        $days = AttendanceDay::with(['employee.department', 'shift'])
+        $days = AttendanceDay::with(['employee.company', 'employee.department', 'shift'])
             ->whereIn('employee_id', $empIds)
             ->whereBetween('attendance_date', [$from, $to])
             ->when($reportType === 'day_wise_ot', fn ($q) => $q->where('overtime_minutes', '>', 0))
@@ -167,21 +194,22 @@ class AttendanceReportController extends Controller
             ->get();
 
         return [
-            'columns' => ['Date', 'Emp Code', 'Employee', 'Department', 'Shift', 'Status', 'In', 'Out', 'Worked (m)', 'Break (m)', 'Late (m)', 'Early (m)', 'OT (m)'],
+            'columns' => ['Date', 'Emp Code', 'Employee', 'Company', 'Department', 'Shift', 'Status', 'In', 'Out', 'Worked (HH:MM)', 'Break (HH:MM)', 'Late (HH:MM)', 'Early (HH:MM)', 'OT (HH:MM)'],
             'rows' => $days->map(fn ($d) => [
                 $d->attendance_date->format('Y-m-d'),
                 $d->employee?->emp_code,
                 $d->employee?->full_name,
-                $d->employee?->department?->name,
+                $d->employee?->company?->name ?? '-',
+                $d->employee?->department?->name ?? '-',
                 $d->shift?->code ?? '-',
                 $d->status,
                 $d->first_in_at?->format('H:i') ?? '-',
                 $d->last_out_at?->format('H:i') ?? '-',
-                $d->worked_minutes,
-                $d->break_minutes,
-                $d->late_minutes,
-                $d->early_out_minutes,
-                $d->overtime_minutes,
+                AttendanceCalculationService::formatMinutes($d->worked_minutes),
+                AttendanceCalculationService::formatMinutes($d->break_minutes),
+                AttendanceCalculationService::formatMinutes($d->late_minutes),
+                AttendanceCalculationService::formatMinutes($d->early_out_minutes),
+                AttendanceCalculationService::formatMinutes($d->overtime_minutes),
             ])->all(),
         ];
     }
