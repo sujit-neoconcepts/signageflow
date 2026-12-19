@@ -6,6 +6,7 @@ import LayoutAuthenticated from "@/layouts/LayoutAuthenticated.vue";
 import SectionMain from "@/components/SectionMain.vue";
 import SectionTitleLineWithButton from "@/components/SectionTitleLineWithButton.vue";
 import CardBox from "@/components/CardBox.vue";
+import CardBoxModal from "@/components/CardBoxModal.vue";
 import BaseButton from "@/components/BaseButton.vue";
 
 const props = defineProps({
@@ -66,6 +67,13 @@ const filteredDepartments = computed(() => {
     return all.filter((d) => !d.company_id || String(d.company_id) === String(state.value.company_id));
 });
 
+const selfieModalActive = ref(false);
+const selectedSelfie = ref(null);
+const openSelfieModal = (cell) => {
+    selectedSelfie.value = cell;
+    selfieModalActive.value = true;
+};
+
 const run = () => router.get(route("hrms.attendance.reports"), state.value, { preserveState: true });
 </script>
 
@@ -114,12 +122,70 @@ const run = () => router.get(route("hrms.attendance.reports"), state.value, { pr
                         </thead>
                         <tbody>
                             <tr v-for="(r, idx) in rows" :key="idx" class="border-b dark:border-slate-800">
-                                <td v-for="(cell, cidx) in r" :key="cidx" class="p-3">{{ cell }}</td>
+                                <td v-for="(cell, cidx) in r" :key="cidx" class="p-3">
+                                    <template v-if="cell && typeof cell === 'object' && cell.type === 'link'">
+                                        <a
+                                            :href="cell.url"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            class="text-sky-600 hover:underline font-semibold text-xs whitespace-nowrap"
+                                        >
+                                            {{ cell.label }}
+                                        </a>
+                                    </template>
+                                    <template v-else-if="cell && typeof cell === 'object' && cell.type === 'badge'">
+                                        <span
+                                            class="px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap"
+                                            :class="cell.variant === 'success'
+                                                ? 'bg-emerald-100 text-emerald-800'
+                                                : cell.variant === 'danger'
+                                                    ? 'bg-rose-100 text-rose-800'
+                                                    : 'bg-slate-100 text-slate-600'"
+                                        >
+                                            {{ cell.label }}
+                                        </span>
+                                    </template>
+                                    <template v-else-if="cell && typeof cell === 'object' && cell.type === 'selfie'">
+                                        <button
+                                            v-if="cell.url"
+                                            type="button"
+                                            class="group relative inline-flex items-center focus:outline-none"
+                                            @click="openSelfieModal(cell)"
+                                            title="View Attendance Selfie"
+                                        >
+                                            <img
+                                                :src="cell.url"
+                                                :alt="cell.title || 'Attendance Selfie'"
+                                                class="h-10 w-10 rounded object-cover border border-slate-300 dark:border-slate-600 group-hover:ring-2 group-hover:ring-sky-500"
+                                                loading="lazy"
+                                            />
+                                        </button>
+                                        <span v-else class="text-xs text-slate-400">-</span>
+                                    </template>
+                                    <template v-else>{{ cell }}</template>
+                                </td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
             </CardBox>
         </SectionMain>
+
+        <CardBoxModal
+            v-model="selfieModalActive"
+            :title="selectedSelfie?.title || 'Attendance Selfie'"
+            buttonLabel="Close"
+        >
+            <div v-if="selectedSelfie?.url" class="flex flex-col items-center gap-3">
+                <img
+                    :src="selectedSelfie.url"
+                    :alt="selectedSelfie.title || 'Attendance Selfie'"
+                    class="max-h-96 w-auto rounded-lg border dark:border-slate-700 object-contain"
+                />
+                <div v-if="selectedSelfie.meta" class="text-xs text-slate-500">
+                    {{ selectedSelfie.meta }}
+                </div>
+            </div>
+        </CardBoxModal>
     </LayoutAuthenticated>
 </template>

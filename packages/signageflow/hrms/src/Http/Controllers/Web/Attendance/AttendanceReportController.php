@@ -42,7 +42,7 @@ class AttendanceReportController extends Controller
 
         $orgFilters = $request->only(['company_id', 'department_id', 'section_id', 'designation_id', 'category_id', 'extra_classification_id']);
 
-        $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'));
+        $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'), true);
 
         return Inertia::render('Hrms/Attendance/Reports', [
             'reportType' => $reportType,
@@ -76,7 +76,7 @@ class AttendanceReportController extends Controller
 
         $orgFilters = $request->only(['company_id', 'department_id', 'section_id', 'designation_id', 'category_id', 'extra_classification_id']);
 
-        $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'));
+        $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'), true);
 
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
@@ -92,7 +92,7 @@ class AttendanceReportController extends Controller
         }, "hrms-{$reportType}-{$from}-to-{$to}.xlsx");
     }
 
-    protected function buildReportData(string $reportType, string $from, string $to, array $orgFilters, $employeeId = null): array
+    protected function buildReportData(string $reportType, string $from, string $to, array $orgFilters, $employeeId = null, bool $forExport = false): array
     {
         $empIds = Employee::active()
             ->filterByOrg($orgFilters)
@@ -109,18 +109,18 @@ class AttendanceReportController extends Controller
                 ->get();
 
             return [
-                'columns' => ['Date', 'Time', 'Emp Code', 'Employee', 'Channel', 'Direction', 'Location', 'Distance (m)', 'Geofence Flag'],
-                'rows' => $punches->map(fn ($p) => [
-                    $p->punch_date->format('Y-m-d'),
-                    $p->punched_at->format('H:i:s'),
-                    $p->employee?->emp_code,
-                    $p->employee?->full_name,
-                    $p->channel,
-                    $p->direction,
-                    $p->workLocation?->name ?? '-',
-                    $p->distance_meters ?? '-',
-                    $p->is_out_of_geofence ? 'Flagged' : 'OK',
-                ])->all(),
+                'columns' => ['Date', 'Time', 'Emp Code', 'Employee', 'Channel', 'Direction', 'Location', 'Lat, Lng', 'Map', 'Distance', 'Geofence Status', 'Selfie'],
+                'rows' => $punches->map(function ($p) use ($forExport) {
+                    return array_merge([
+                        $p->punch_date->format('Y-m-d'),
+                        $p->punched_at->format('H:i:s'),
+                        $p->employee?->emp_code,
+                        $p->employee?->full_name,
+                        $p->channel,
+                        $p->direction,
+                        $p->workLocation?->name ?? '-',
+                    ], $this->formatGeoSelfieCells($p, $p, $forExport));
+                })->all(),
             ];
         }
 
@@ -193,24 +193,88 @@ class AttendanceReportController extends Controller
             ->take(500)
             ->get();
 
+        $punchesByEmpDate = AttendancePunch::with(['employee:id,emp_code,full_name', 'workLocation:id,name'])
+            ->whereIn('employee_id', $days->pluck('employee_id')->unique())
+            ->whereBetween('punch_date', [$from, $to])
+            ->where('status', '!=', 'rejected')
+            ->orderBy('punched_at')
+            ->get()
+            ->groupBy(fn (AttendancePunch $p) => $p->employee_id.'|'.$p->punch_date?->toDateString());
+
         return [
-            'columns' => ['Date', 'Emp Code', 'Employee', 'Company', 'Department', 'Shift', 'Status', 'In', 'Out', 'Worked (HH:MM)', 'Break (HH:MM)', 'Late (HH:MM)', 'Early (HH:MM)', 'OT (HH:MM)'],
-            'rows' => $days->map(fn ($d) => [
-                $d->attendance_date->format('Y-m-d'),
-                $d->employee?->emp_code,
-                $d->employee?->full_name,
-                $d->employee?->company?->name ?? '-',
-                $d->employee?->department?->name ?? '-',
-                $d->shift?->code ?? '-',
-                $d->status,
-                $d->first_in_at?->format('H:i') ?? '-',
-                $d->last_out_at?->format('H:i') ?? '-',
-                AttendanceCalculationService::formatMinutes($d->worked_minutes),
-                AttendanceCalculationService::formatMinutes($d->break_minutes),
-                AttendanceCalculationService::formatMinutes($d->late_minutes),
-                AttendanceCalculationService::formatMinutes($d->early_out_minutes),
-                AttendanceCalculationService::formatMinutes($d->overtime_minutes),
-            ])->all(),
+            'columns' => ['Date', 'Emp Code', 'Employee', 'Company', 'Department', 'Shift', 'Status', 'In', 'Out', 'Worked (HH:MM)', 'Break (HH:MM)', 'Late (HH:MM)', 'Early (HH:MM)', 'OT (HH:MM)', 'Lat, Lng', 'Map', 'Distance', 'Geofence Status', 'Selfie'],
+            'rows' => $days->map(function ($d) use ($punchesByEmpDate, $forExport) {
+                $empPunches = $punchesByEmpDate->get($d->employee_id.'|'.$d->attendance_date?->toDateString(), collect());
+                $geoPunch = $empPunches->last(fn (AttendancePunch $p) => $p->latitude !== null && $p->longitude !== null)
+                    ?? $empPunches->last();
+                $selfiePunch = $empPunches->last(fn (AttendancePunch $p) => ! empty($p->selfie_path));
+
+                return array_merge([
+                    $d->attendance_date->format('Y-m-d'),
+                    $d->employee?->emp_code,
+                    $d->employee?->full_name,
+                    $d->employee?->company?->name ?? '-',
+                    $d->employee?->department?->name ?? '-',
+                    $d->shift?->code ?? '-',
+                    $d->status,
+                    $d->first_in_at?->format('H:i') ?? '-',
+                    $d->last_out_at?->format('H:i') ?? '-',
+                    AttendanceCalculationService::formatMinutes($d->worked_minutes),
+                    AttendanceCalculationService::formatMinutes($d->break_minutes),
+                    AttendanceCalculationService::formatMinutes($d->late_minutes),
+                    AttendanceCalculationService::formatMinutes($d->early_out_minutes),
+                    AttendanceCalculationService::formatMinutes($d->overtime_minutes),
+                ], $this->formatGeoSelfieCells($geoPunch, $selfiePunch, $forExport));
+            })->all(),
+        ];
+    }
+
+    protected function formatGeoSelfieCells(?AttendancePunch $geoPunch, ?AttendancePunch $selfiePunch, bool $forExport): array
+    {
+        $hasCoords = $geoPunch && $geoPunch->latitude !== null && $geoPunch->longitude !== null;
+        $lat = $hasCoords ? (string) $geoPunch->latitude : null;
+        $lng = $hasCoords ? (string) $geoPunch->longitude : null;
+        $latLng = $hasCoords ? "{$lat}, {$lng}" : '-';
+        $mapsUrl = $hasCoords ? "https://maps.google.com/?q={$lat},{$lng}" : null;
+        $distance = ($geoPunch && $geoPunch->distance_meters !== null) ? "{$geoPunch->distance_meters}m" : '-';
+        $geoStatus = ! $hasCoords
+            ? 'No GPS'
+            : ($geoPunch->is_out_of_geofence ? 'Outside Geofence' : 'Inside Geofence');
+        $selfieUrl = ($selfiePunch && $selfiePunch->selfie_path)
+            ? route('hrms.attendance.punches.selfie', $selfiePunch->id)
+            : null;
+
+        if ($forExport) {
+            return [
+                $latLng,
+                $mapsUrl ?? '-',
+                $distance,
+                $geoStatus,
+                $selfieUrl ? 'Yes' : '-',
+            ];
+        }
+
+        return [
+            $latLng,
+            $mapsUrl ? ['type' => 'link', 'url' => $mapsUrl, 'label' => 'Open Google Map'] : '-',
+            $distance,
+            [
+                'type' => 'badge',
+                'label' => $geoStatus,
+                'variant' => $geoStatus === 'Inside Geofence'
+                    ? 'success'
+                    : ($geoStatus === 'Outside Geofence' ? 'danger' : 'neutral'),
+            ],
+            [
+                'type' => 'selfie',
+                'url' => $selfieUrl,
+                'title' => $selfiePunch
+                    ? trim(($selfiePunch->employee?->full_name ?? '').' ('.($selfiePunch->employee?->emp_code ?? '').') - '.strtoupper((string) $selfiePunch->direction).' @ '.$selfiePunch->punched_at?->format('H:i:s'))
+                    : 'Attendance Selfie',
+                'meta' => $selfiePunch
+                    ? (($selfiePunch->workLocation?->name ?? '-').' • '.$geoStatus)
+                    : '',
+            ],
         ];
     }
 }

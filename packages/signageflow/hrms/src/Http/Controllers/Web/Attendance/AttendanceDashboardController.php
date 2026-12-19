@@ -26,7 +26,7 @@ class AttendanceDashboardController extends Controller
 {
     public function __construct()
     {
-        $this->middleware('can:hrmsDashboard_view');
+        $this->middleware('can:hrmsDashboard_view')->except(['selfie']);
     }
 
     public function index(Request $request)
@@ -280,6 +280,11 @@ class AttendanceDashboardController extends Controller
 
     public function selfie(AttendancePunch $punch)
     {
+        abort_unless(
+            auth()->user()?->can('hrmsDashboard_view') || auth()->user()?->can('hrmsAttendanceReport_list'),
+            403
+        );
+
         $disk = config('hrms.storage_disk', 'local');
         if (! $punch->selfie_path || ! Storage::disk($disk)->exists($punch->selfie_path)) {
             abort(404);
