@@ -5,6 +5,7 @@ namespace SignageFlow\Hrms\Http\Controllers\Web\Attendance;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -176,6 +177,7 @@ class AttendanceDashboardController extends Controller
                     'distance_meters' => $p->distance_meters,
                     'geofence_status' => $geoStatus,
                     'is_out_of_geofence' => (bool) $p->is_out_of_geofence,
+                    'selfie_url' => $p->selfie_path ? route('hrms.attendance.punches.selfie', $p->id) : null,
                 ];
             })->values();
 
@@ -274,5 +276,15 @@ class AttendanceDashboardController extends Controller
         return response()->streamDownload(function () use ($spreadsheet) {
             (new Xlsx($spreadsheet))->save('php://output');
         }, "attendance-kpi-{$date}.xlsx");
+    }
+
+    public function selfie(AttendancePunch $punch)
+    {
+        $disk = config('hrms.storage_disk', 'local');
+        if (! $punch->selfie_path || ! Storage::disk($disk)->exists($punch->selfie_path)) {
+            abort(404);
+        }
+
+        return Storage::disk($disk)->response($punch->selfie_path);
     }
 }

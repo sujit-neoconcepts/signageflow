@@ -57,6 +57,13 @@ const filteredDepartments = computed(() => {
     return all.filter((d) => !d.company_id || String(d.company_id) === String(filterState.value.company_id));
 });
 
+const selfieModalActive = ref(false);
+const selectedSelfiePunch = ref(null);
+const openSelfieModal = (punch) => {
+    selectedSelfiePunch.value = punch;
+    selfieModalActive.value = true;
+};
+
 const applyFilters = () => {
     router.get(route("hrms.attendance.dashboard"), filterState.value, { preserveState: true, preserveScroll: true });
 };
@@ -238,11 +245,12 @@ const donutOptions = {
                                 <th class="p-2">Map</th>
                                 <th class="p-2">Distance</th>
                                 <th class="p-2">Geofence Status</th>
+                                <th class="p-2">Selfie</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr v-if="geoPunches.length === 0">
-                                <td colspan="9" class="p-4 text-center text-slate-500">No attendance punches recorded for {{ date }}.</td>
+                                <td colspan="10" class="p-4 text-center text-slate-500">No attendance punches recorded for {{ date }}.</td>
                             </tr>
                             <tr v-for="g in geoPunches" :key="g.id" class="border-b dark:border-slate-800">
                                 <td class="p-2 font-mono">{{ g.emp_code }}</td>
@@ -275,6 +283,23 @@ const donutOptions = {
                                     >
                                         {{ g.geofence_status }}
                                     </span>
+                                </td>
+                                <td class="p-2">
+                                    <button
+                                        v-if="g.selfie_url"
+                                        type="button"
+                                        class="group relative inline-flex items-center focus:outline-none"
+                                        @click="openSelfieModal(g)"
+                                        title="View Attendance Selfie"
+                                    >
+                                        <img
+                                            :src="g.selfie_url"
+                                            :alt="`Selfie - ${g.full_name}`"
+                                            class="h-10 w-10 rounded object-cover border border-slate-300 dark:border-slate-600 group-hover:ring-2 group-hover:ring-sky-500"
+                                            loading="lazy"
+                                        />
+                                    </button>
+                                    <span v-else class="text-xs text-slate-400">-</span>
                                 </td>
                             </tr>
                         </tbody>
@@ -344,6 +369,23 @@ const donutOptions = {
                         </tr>
                     </tbody>
                 </table>
+            </div>
+        </CardBoxModal>
+
+        <CardBoxModal
+            v-model="selfieModalActive"
+            :title="selectedSelfiePunch ? `${selectedSelfiePunch.full_name} (${selectedSelfiePunch.emp_code}) - ${selectedSelfiePunch.direction?.toUpperCase()} @ ${selectedSelfiePunch.punched_at}` : 'Attendance Selfie'"
+            buttonLabel="Close"
+        >
+            <div v-if="selectedSelfiePunch?.selfie_url" class="flex flex-col items-center gap-3">
+                <img
+                    :src="selectedSelfiePunch.selfie_url"
+                    :alt="`Selfie - ${selectedSelfiePunch.full_name}`"
+                    class="max-h-96 w-auto rounded-lg border dark:border-slate-700 object-contain"
+                />
+                <div class="text-xs text-slate-500">
+                    {{ selectedSelfiePunch.work_location }} &bull; {{ selectedSelfiePunch.geofence_status }}
+                </div>
             </div>
         </CardBoxModal>
     </LayoutAuthenticated>

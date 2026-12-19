@@ -58,6 +58,7 @@ Route::post('admin/settings', [HrmsAdminController::class, 'saveSetting'])->name
 Route::get('dashboard', [AttendanceDashboardController::class, 'index'])->name('dashboard');
 Route::get('attendance/dashboard', [AttendanceDashboardController::class, 'index'])->name('attendance.dashboard');
 Route::get('attendance/dashboard/export', [AttendanceDashboardController::class, 'exportDaily'])->name('attendance.dashboard.export');
+Route::get('attendance/punches/{punch}/selfie', [AttendanceDashboardController::class, 'selfie'])->name('attendance.punches.selfie');
 
 Route::get('attendance/setup', [AttendanceSetupController::class, 'index'])->name('attendance.setup');
 Route::post('attendance/shifts', [AttendanceSetupController::class, 'storeShift'])->name('attendance.shifts.store');

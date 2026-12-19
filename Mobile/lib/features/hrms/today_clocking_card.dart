@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../core/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../shared/widgets/common_widgets.dart';
+import 'selfie_camera_screen.dart';
 
 class TodayClockingCard extends StatefulWidget {
   const TodayClockingCard({
@@ -95,17 +95,15 @@ class TodayClockingCardState extends State<TodayClockingCard> {
       final emp = (_today['employee'] as Map<String, dynamic>?) ?? {};
       File? selfieFile;
       if (emp['selfie_required'] == true) {
-        final picked = await ImagePicker().pickImage(
-          source: ImageSource.camera,
-          preferredCameraDevice: CameraDevice.front,
-          maxWidth: 1024,
-          maxHeight: 1024,
-          imageQuality: 70,
+        if (!mounted) return;
+        final captured = await Navigator.push<File>(
+          context,
+          MaterialPageRoute(builder: (_) => const SelfieCameraScreen()),
         );
-        if (picked == null) {
+        if (captured == null) {
           throw Exception('Selfie capture is required for attendance.');
         }
-        selfieFile = File(picked.path);
+        selfieFile = captured;
       }
 
       final res = await widget.api.multipartSingleFile(

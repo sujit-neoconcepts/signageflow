@@ -56,6 +56,22 @@ const formatHM = (mins) => {
     return `${hh}:${mm}`;
 };
 
+const formatTime = (val) => {
+    if (!val) return "-";
+    if (/^\d{2}:\d{2}(:\d{2})?$/.test(val)) return val.slice(0, 5);
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return String(val).slice(11, 16) || "-";
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+const formatDate = (val) => {
+    if (!val) return "-";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return String(val).slice(0, 10) || "-";
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
 // Reject & Modify Modals for Regularization, OT, and Allowances
 const isRegRejectModalActive = ref(false);
 const isRegModifyModalActive = ref(false);
@@ -306,7 +322,7 @@ const submitBreak = () => {
             <CardBox has-table>
                 <Table :resource="records" :resourceNeo="resourceNeo">
                     <template #cell(attendance_date)="{ item: r }">
-                        <span>{{ r.attendance_date?.slice(0, 10) }}</span>
+                        <span>{{ formatDate(r.attendance_date) }}</span>
                     </template>
                     <template #cell(status)="{ item: r }">
                         <span class="uppercase text-xs font-bold">{{ r.status }}</span>
@@ -315,10 +331,10 @@ const submitBreak = () => {
                         <span class="uppercase text-xs font-bold">{{ r.approval_status }}</span>
                     </template>
                     <template #cell(first_in_at)="{ item: r }">
-                        <span>{{ r.first_in_at?.slice(11, 16) ?? "-" }}</span>
+                        <span class="font-mono">{{ formatTime(r.first_in_at) }}</span>
                     </template>
                     <template #cell(last_out_at)="{ item: r }">
-                        <span>{{ r.last_out_at?.slice(11, 16) ?? "-" }}</span>
+                        <span class="font-mono">{{ formatTime(r.last_out_at) }}</span>
                     </template>
                     <template #cell(worked_minutes)="{ item: r }">
                         <span class="font-mono">{{ formatHM(r.worked_minutes) }}</span>
