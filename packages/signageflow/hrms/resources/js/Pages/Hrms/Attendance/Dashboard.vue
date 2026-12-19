@@ -288,7 +288,7 @@ const donutOptions = {
                                     <button
                                         v-if="g.selfie_url"
                                         type="button"
-                                        class="group relative inline-flex items-center focus:outline-none"
+                                        class="group inline-flex items-center gap-2 focus:outline-none"
                                         @click="openSelfieModal(g)"
                                         title="View Attendance Selfie"
                                     >
@@ -298,6 +298,7 @@ const donutOptions = {
                                             class="h-10 w-10 rounded object-cover border border-slate-300 dark:border-slate-600 group-hover:ring-2 group-hover:ring-sky-500"
                                             loading="lazy"
                                         />
+                                        <span class="text-sky-600 group-hover:underline font-semibold text-xs whitespace-nowrap">View</span>
                                     </button>
                                     <span v-else class="text-xs text-slate-400">-</span>
                                 </td>

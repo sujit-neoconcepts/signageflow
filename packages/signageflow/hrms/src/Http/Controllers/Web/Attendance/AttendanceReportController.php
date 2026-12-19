@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Inertia\Inertia;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use SignageFlow\Hrms\Models\AttendanceDay;
@@ -82,9 +83,19 @@ class AttendanceReportController extends Controller
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->fromArray($data['columns'], null, 'A1');
 
+        $mapColIdx = array_search('Map', $data['columns'], true);
+        $mapColLetter = $mapColIdx !== false ? Coordinate::stringFromColumnIndex($mapColIdx + 1) : null;
+
         $rowNum = 2;
         foreach ($data['rows'] as $row) {
-            $sheet->fromArray(array_values($row), null, 'A'.$rowNum++);
+            $values = array_values($row);
+            $sheet->fromArray($values, null, 'A'.$rowNum);
+            if ($mapColLetter !== null && isset($values[$mapColIdx]) && is_string($values[$mapColIdx]) && str_starts_with($values[$mapColIdx], 'http')) {
+                $url = $values[$mapColIdx];
+                $sheet->setCellValue($mapColLetter.$rowNum, 'Open Google Map');
+                $sheet->getCell($mapColLetter.$rowNum)->getHyperlink()->setUrl($url);
+            }
+            $rowNum++;
         }
 
         return response()->streamDownload(function () use ($spreadsheet) {
