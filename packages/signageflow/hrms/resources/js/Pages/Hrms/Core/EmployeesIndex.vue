@@ -47,16 +47,31 @@ const profileBadgeClass = (status) => {
     return "bg-slate-100 text-slate-700";
 };
 
-const delselect = ref(0);
+const selectedEmployee = ref(null);
+const deleteUserToo = ref(false);
 const isModalDangerActive = ref(false);
 
+const openDeleteModal = (emp) => {
+    selectedEmployee.value = emp;
+    deleteUserToo.value = false;
+    isModalDangerActive.value = true;
+};
+
+const selectedUserLabel = computed(() => {
+    const emp = selectedEmployee.value;
+    if (!emp?.user_id) return "";
+    return [emp.user_email, emp.user_phone].filter(Boolean).join(" / ") || `User #${emp.user_id}`;
+});
+
 const deleteEmployee = () => {
-    if (delselect.value !== 0) {
-        router.delete(route("hrms.employees.destroy", delselect.value), {
+    if (selectedEmployee.value?.id) {
+        router.delete(route("hrms.employees.destroy", selectedEmployee.value.id), {
+            data: { delete_user: deleteUserToo.value },
             preserveScroll: true,
             resetOnSuccess: false,
             onFinish: () => {
-                delselect.value = 0;
+                selectedEmployee.value = null;
+                deleteUserToo.value = false;
             },
         });
     }
@@ -132,7 +147,7 @@ const deleteEmployee = () => {
                             color="danger"
                             :icon="mdiTrashCan"
                             small
-                            @click="delselect = emp.id; isModalDangerActive = true;"
+                            @click="openDeleteModal(emp)"
                             v-if="can('hrmsEmployee_delete')"
                         />
                     </template>
@@ -148,7 +163,24 @@ const deleteEmployee = () => {
             has-cancel
             @confirm="deleteEmployee"
         >
-            <p>Are you sure you want to delete this employee?</p>
+            <p>
+                Are you sure you want to delete employee
+                <strong v-if="selectedEmployee">{{ selectedEmployee.emp_code }} - {{ selectedEmployee.full_name }}</strong>?
+            </p>
+            <div v-if="selectedEmployee?.user_id" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
+                <label v-if="can('user_delete')" class="flex items-start gap-2 cursor-pointer text-sm text-gray-800 dark:text-gray-200">
+                    <input type="checkbox" v-model="deleteUserToo" class="mt-0.5 rounded border-gray-300 text-red-600 focus:ring-red-500" />
+                    <span>
+                        Also delete linked user login (<strong>{{ selectedUserLabel }}</strong>)
+                        <span class="block text-xs text-gray-600 dark:text-gray-400 mt-0.5">
+                            If unchecked, this login stays in Users and can be linked again later. Checking this removes their SignageFlow/mobile access.
+                        </span>
+                    </span>
+                </label>
+                <p v-else class="text-xs text-gray-600 dark:text-gray-400">
+                    Linked user login (<strong>{{ selectedUserLabel }}</strong>) will be kept (requires <code>user_delete</code> permission).
+                </p>
+            </div>
         </CardBoxModal>
     </LayoutAuthenticated>
 </template>

@@ -505,13 +505,59 @@ class EmployeeController extends Controller
         return Storage::disk($disk)->response($employee->avatar_path);
     }
 
-    public function destroy(Employee $employee)
+    public function destroy(Request $request, Employee $employee)
     {
         $code = $employee->emp_code;
-        $employee->delete();
+        $deleteUser = $request->boolean('delete_user');
+        $linkedUser = $employee->user;
+
+        $userDeleted = false;
+        $userSkipReason = null;
+
+        DB::transaction(function () use ($employee, $deleteUser, $linkedUser, &$userDeleted, &$userSkipReason) {
+            $employee->delete();
+
+            if (! $deleteUser || ! $linkedUser) {
+                return;
+            }
+
+            if (! Auth::user()->can('user_delete')) {
+                $userSkipReason = 'missing user_delete permission';
+
+                return;
+            }
+
+            $linkedUser->append(['role_name', 'is_super_admin']);
+            if ($linkedUser->is_super_admin) {
+                $userSkipReason = 'cannot delete Super Admin';
+
+                return;
+            }
+
+            if ((int) Auth::id() === (int) $linkedUser->id) {
+                $userSkipReason = 'cannot delete your own login';
+
+                return;
+            }
+
+            $uname = $linkedUser->name.'-'.$linkedUser->role_name;
+            $linkedUser->delete();
+            $userDeleted = true;
+
+            if (class_exists(\ActivityLog::class) && Auth::check()) {
+                \ActivityLog::add(['action' => 'deleted', 'module' => 'user', 'data_key' => $uname]);
+            }
+        });
 
         if (class_exists(\ActivityLog::class) && Auth::check()) {
             \ActivityLog::add(['action' => 'deleted', 'module' => 'hrms_employee', 'data_key' => $code]);
+        }
+
+        if ($userDeleted) {
+            return back()->with(['message' => "Employee {$code} and linked user login removed.", 'msg_type' => 'success']);
+        }
+        if ($userSkipReason) {
+            return back()->with(['message' => "Employee {$code} removed, but linked user login was kept ({$userSkipReason}).", 'msg_type' => 'warning']);
         }
 
         return back()->with(['message' => 'Employee removed.', 'msg_type' => 'success']);
@@ -802,7 +848,9 @@ class EmployeeController extends Controller
             ->when($currentUserId, fn ($q) => $q->where('user_id', '!=', $currentUserId))
             ->pluck('user_id');
 
-        return $userClass::whereNotIn('id', $linkedIds)->orderBy('name')->get(['id', 'name', 'email']);
+        return $userClass::whereNotIn('id', $linkedIds)
+            ->orderBy('name')
+            ->get(['id', 'name', 'email', 'phone']);
     }
 
     protected function validateEmployee(Request $request, ?Employee $existing = null, bool $isMinimal = false): array

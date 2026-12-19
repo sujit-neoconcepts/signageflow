@@ -103,7 +103,10 @@ const companyOpts = computed(() => [
 
 const userOpts = computed(() => [
     { id: "", label: "-- Not Linked --" },
-    ...(props.hostUsers || []).map((u) => ({ id: u.id, label: `${u.name} (${u.email})` })),
+    ...(props.hostUsers || []).map((u) => {
+        const contact = [u.email, u.phone].filter(Boolean).join(" / ") || "No email/phone";
+        return { id: u.id, label: `${u.name} (${contact})` };
+    }),
 ]);
 const desigOpts = computed(() => toOpt(props.orgOptions.designations));
 const catOpts = computed(() => toOpt(props.orgOptions.categories));
@@ -393,6 +396,43 @@ watch(selectedCompanyId, (newCompId) => {
 watch(selectedDeptId, () => {
     syncOptionFromList("section_id", secOpts.value);
 });
+
+const selectedHostUserId = computed(() => unwrap(form.user_id));
+const selectedHostUser = computed(() =>
+    (props.hostUsers || []).find((u) => u.id === selectedHostUserId.value) || null
+);
+
+watch(selectedHostUserId, (newUserId) => {
+    if (isEdit) return;
+    if (!newUserId) {
+        if (creationMode.value === "minimal") {
+            form.auto_create_user = true;
+        }
+        return;
+    }
+
+    const user = (props.hostUsers || []).find((u) => u.id === newUserId);
+    if (!user) return;
+
+    form.auto_create_user = false;
+    if (user.email) {
+        form.official_email = user.email;
+    }
+    if (user.phone) {
+        form.phone = cleanIndianPhone(user.phone);
+    }
+    if (!String(form.first_name || "").trim() && user.name) {
+        const parts = String(user.name).trim().split(/\s+/);
+        form.first_name = parts.shift() || "";
+        if (!String(form.last_name || "").trim() && parts.length > 0) {
+            form.last_name = parts.join(" ");
+        }
+    }
+});
+
+const clearLinkedUser = () => {
+    form.user_id = userOpts.value[0];
+};
 
 const onEmpCodeInput = (val) => {
     const str = String(val ?? "");
@@ -849,6 +889,63 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
 
                                 <!-- Minimal Create: Essential Login + Placement Fields -->
                                 <div v-if="!isEdit && creationMode === 'minimal'" class="space-y-4 border-t pt-4">
+                                    <div class="rounded-lg border border-indigo-200 dark:border-indigo-800 p-4 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-3">
+                                        <div class="flex flex-wrap items-end gap-3">
+                                            <FormField
+                                                class="flex-1 min-w-[240px]"
+                                                label="Link Existing User (Optional)"
+                                                :error="form.errors.user_id"
+                                                help="Choose an existing SignageFlow user to prefill email, phone & name and reuse their login"
+                                            >
+                                                <FormControl v-model="form.user_id" :options="userOpts" />
+                                            </FormField>
+                                            <BaseButton
+                                                v-if="selectedHostUser"
+                                                type="button"
+                                                color="white"
+                                                small
+                                                rounded-full
+                                                label="Clear"
+                                                class="mb-4"
+                                                @click="clearLinkedUser"
+                                            />
+                                        </div>
+
+                                        <div
+                                            v-if="selectedHostUser"
+                                            class="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200"
+                                        >
+                                            Linking existing login: <strong>{{ selectedHostUser.name }}</strong>. Email and phone have been prefilled from Users.
+                                        </div>
+
+                                        <template v-else>
+                                            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-indigo-200/60 dark:border-indigo-800/60 pt-3">
+                                                <FormCheckRadio
+                                                    type="switch"
+                                                    v-model="form.auto_create_user"
+                                                    name="auto_create_user"
+                                                    :input-value="true"
+                                                    label="Auto-create Mobile Login & Send Credentials"
+                                                />
+                                                <div v-if="form.auto_create_user" class="flex items-center gap-4 text-xs">
+                                                    <label class="inline-flex items-center gap-1.5">
+                                                        <input type="checkbox" value="whatsapp" v-model="form.credential_channels" class="rounded" />
+                                                        <span>WhatsApp</span>
+                                                    </label>
+                                                    <label class="inline-flex items-center gap-1.5">
+                                                        <input type="checkbox" value="email" v-model="form.credential_channels" class="rounded" />
+                                                        <span>Email</span>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                            <div v-if="form.auto_create_user" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                <FormField label="Initial Password (Optional)" help="Leave blank to auto-generate a secure password">
+                                                    <FormControl v-model="form.initial_password" placeholder="Auto-generated if blank" />
+                                                </FormField>
+                                            </div>
+                                        </template>
+                                    </div>
+
                                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <FormField label="Official Mobile (10 digits)" :error="form.errors.phone" help="Used for Mobile Login & WhatsApp credentials (without 0 or +91)">
                                             <FormControl v-model="form.phone" maxlength="10" inputmode="numeric" placeholder="10-digit mobile (no 0 or +91)" @blur="sanitizePhoneField('phone')" />
@@ -868,38 +965,6 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                         <FormField label="Pay Group (Optional)" :error="form.errors.pay_group_id" help="Can also be assigned during HR Profile Approval">
                                             <FormControl v-model="form.pay_group_id" :options="payGroupOpts" />
                                         </FormField>
-                                    </div>
-
-                                    <div class="rounded-lg border border-slate-200 dark:border-slate-700 p-4 bg-slate-50/70 dark:bg-slate-800/40 space-y-3">
-                                        <div class="flex flex-wrap items-center justify-between gap-3">
-                                            <FormCheckRadio
-                                                type="switch"
-                                                v-model="form.auto_create_user"
-                                                name="auto_create_user"
-                                                :input-value="true"
-                                                label="Auto-create Mobile Login & Send Credentials"
-                                            />
-                                            <div v-if="form.auto_create_user" class="flex items-center gap-4 text-xs">
-                                                <label class="inline-flex items-center gap-1.5">
-                                                    <input type="checkbox" value="whatsapp" v-model="form.credential_channels" class="rounded" />
-                                                    <span>WhatsApp</span>
-                                                </label>
-                                                <label class="inline-flex items-center gap-1.5">
-                                                    <input type="checkbox" value="email" v-model="form.credential_channels" class="rounded" />
-                                                    <span>Email</span>
-                                                </label>
-                                            </div>
-                                        </div>
-                                        <div v-if="form.auto_create_user" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                            <FormField label="Initial Password (Optional)" help="Leave blank to auto-generate a secure password">
-                                                <FormControl v-model="form.initial_password" placeholder="Auto-generated if blank" />
-                                            </FormField>
-                                        </div>
-                                        <div v-else>
-                                            <FormField label="Link Existing SignageFlow Login" :error="form.errors.user_id">
-                                                <FormControl v-model="form.user_id" :options="userOpts" />
-                                            </FormField>
-                                        </div>
                                     </div>
                                 </div>
 
