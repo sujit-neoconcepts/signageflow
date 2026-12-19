@@ -1058,7 +1058,7 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                             <!-- Step 3: Placement in the Company -->
                             <CardBox v-if="creationMode === 'full'">
                                 <h3 class="text-base font-bold text-indigo-700 dark:text-indigo-300 mb-1">Step 3 · Placement in the company</h3>
-                                <p class="text-xs text-gray-500 mb-4">Department, work location, pay group, and reporting manager filter by the chosen Employer Company.</p>
+                                <p class="text-xs text-gray-500 mb-4">Department and work location filter by the chosen Employer Company. Assign Pay Group in Payroll &amp; Bank and Reporting Manager in Leave.</p>
 
                                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                                     <FormField
@@ -1090,17 +1090,9 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                     <FormField label="Category" :error="form.errors.category_id">
                                         <FormControl v-model="form.category_id" :options="catOpts" />
                                     </FormField>
-                                    <FormField
-                                        label="Pay group"
-                                        required
-                                        :error="form.errors.pay_group_id"
-                                        help="Cash-paid staff go in a pay group, not a company"
-                                    >
-                                        <FormControl v-model="form.pay_group_id" :options="payGroupOpts" />
-                                    </FormField>
                                 </div>
 
-                                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 border-t pt-4">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 border-t pt-4">
                                     <FormField label="Extra Classification" :error="form.errors.extra_classification_id">
                                         <FormControl v-model="form.extra_classification_id" :options="extraClassOpts" />
                                     </FormField>
@@ -1112,9 +1104,6 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                     </FormField>
                                     <FormField label="Currency" :error="form.errors.currency">
                                         <FormControl v-model="form.currency" :options="currencyOpts" />
-                                    </FormField>
-                                    <FormField label="Reporting Manager (L1)" :error="form.errors.l1_approver_id">
-                                        <FormControl v-model="form.l1_approver_id" :options="approverOpts" />
                                     </FormField>
                                 </div>
                             </CardBox>
@@ -1158,9 +1147,6 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                                     </FormField>
                                     <FormField label="Rest Day" :error="form.errors.rest_day">
                                         <FormControl v-model="form.rest_day" :options="restDayOpts" />
-                                    </FormField>
-                                    <FormField label="Primary Work Location" required :error="form.errors.work_location_id" help="Synced with General tab Step 3">
-                                        <FormControl v-model="form.work_location_id" :options="locOpts" />
                                     </FormField>
                                     <FormField label="Assigned Work Locations">
                                         <Multiselect
@@ -1226,9 +1212,9 @@ const hasErrors = computed(() => Object.keys(form.errors).length > 0);
                         <template v-else-if="activeModule === 'payroll'">
                             <CardBox>
                                 <h3 class="text-base font-bold mb-1">Salary Structure Assignment (Optional)</h3>
-                                <p class="text-xs text-gray-500 mb-4">Pay Group syncs with General tab Step 3; enter Monthly Gross here to auto-create the initial Salary Structure.</p>
+                                <p class="text-xs text-gray-500 mb-4">Select the employee's Pay Group; enter Monthly Gross here to auto-create the initial Salary Structure.</p>
                                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                    <FormField label="Pay Group" required :error="form.errors.pay_group_id" help="Synced with General tab Step 3">
+                                    <FormField label="Pay Group" required :error="form.errors.pay_group_id" help="Cash-paid staff go in a pay group, not a company">
                                         <FormControl v-model="form.pay_group_id" :options="payGroupOpts" />
                                     </FormField>
                                     <FormField label="Effective From" :error="form.errors.salary_effective_from">
