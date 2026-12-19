@@ -43,7 +43,7 @@ class AttendanceReportController extends Controller
 
         $orgFilters = $request->only(['company_id', 'department_id', 'section_id', 'designation_id', 'category_id', 'extra_classification_id']);
 
-        $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'), true);
+        $data = $this->buildReportData($reportType, $from, $to, $orgFilters, $request->input('employee_id'), false);
 
         return Inertia::render('Hrms/Attendance/Reports', [
             'reportType' => $reportType,
