@@ -23,7 +23,7 @@
         "pinia": "^3.0.1",
         "postcss": "^8.4.18",
         "qs": "^6.14.0",
-        "tailwindcss": "^4.1",
+        "tailwindcss": "^4.3.5",
         "vite": "^6.2.2",
         "vue": "^3.5.13",
         "vue-chartjs": "^5.3.2",
@@ -32,12 +32,12 @@
     },
     "dependencies": {
         "@chenfengyuan/vue-barcode": "^2.0.2",
-        "@tailwindcss/vite": "^4.1.8",
+        "@tailwindcss/vite": "^4.3.5",
         "date-fns": "^4.1.0",
         "jsbarcode": "^3.11.6",
         "jsqr": "^1.4.0",
         "qrcode": "^1.5.4",
-        "ziggy-js": "^2.5.3",
-        "quagga": "^0.12.1"
+        "quagga": "^0.12.1",
+        "ziggy-js": "^2.5.3"
     }
 }
