@@ -8,6 +8,7 @@ use SignageFlow\Hrms\Http\Controllers\Web\Attendance\AttendanceReportController;
 use SignageFlow\Hrms\Http\Controllers\Web\Attendance\AttendanceSetupController;
 use SignageFlow\Hrms\Http\Controllers\Web\Core\EmployeeController;
 use SignageFlow\Hrms\Http\Controllers\Web\Core\HrmsAdminController;
+use SignageFlow\Hrms\Http\Controllers\Web\Core\HrmsDashboardController;
 use SignageFlow\Hrms\Http\Controllers\Web\Core\HrmsDocsController;
 use SignageFlow\Hrms\Http\Controllers\Web\Core\OrgHierarchyController;
 use SignageFlow\Hrms\Http\Controllers\Web\Leave\LeaveActionController;
@@ -54,8 +55,9 @@ Route::put('admin/templates/{template}', [HrmsAdminController::class, 'updateTem
 Route::post('admin/delegations', [HrmsAdminController::class, 'storeDelegation'])->name('admin.delegations.store');
 Route::post('admin/settings', [HrmsAdminController::class, 'saveSetting'])->name('admin.settings.save');
 
+// HRMS Unified Tabbed Dashboard
+Route::get('dashboard', [HrmsDashboardController::class, 'index'])->name('dashboard');
 // Attendance Management
-Route::get('dashboard', [AttendanceDashboardController::class, 'index'])->name('dashboard');
 Route::get('attendance/dashboard', [AttendanceDashboardController::class, 'index'])->name('attendance.dashboard');
 Route::get('attendance/dashboard/export', [AttendanceDashboardController::class, 'exportDaily'])->name('attendance.dashboard.export');
 Route::get('attendance/punches/{punch}/selfie', [AttendanceDashboardController::class, 'selfie'])->name('attendance.punches.selfie');

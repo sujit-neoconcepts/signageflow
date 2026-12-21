@@ -29,7 +29,7 @@ const props = defineProps({
     absentRoster: Array,
     statusRosters: {
         type: Object,
-        default: () => ({ present: [], absent: [], on_leave: [] }),
+        default: () => ({ all: [], present: [], absent: [], on_leave: [] }),
     },
     geoPunches: {
         type: Array,
@@ -70,16 +70,179 @@ const applyFilters = () => {
 
 const rosterModalActive = ref(false);
 const selectedRosterKey = ref("present");
-const openRosterModal = (key) => {
+const modalSearch = ref("");
+const modalShiftFilter = ref("");
+const modalDepartmentFilter = ref("");
+const modalStatusFilter = ref("");
+const modalSortField = ref("emp_code");
+const modalSortDir = ref("asc");
+
+const resetModalFilters = () => {
+    modalSearch.value = "";
+    modalShiftFilter.value = "";
+    modalDepartmentFilter.value = "";
+    modalStatusFilter.value = "";
+};
+
+const openRosterModal = (key, options = {}) => {
     selectedRosterKey.value = key;
+    modalSearch.value = "";
+    modalShiftFilter.value = options.shiftCode ?? "";
+    modalDepartmentFilter.value = "";
+    modalStatusFilter.value = options.statusFilter ?? "";
+    modalSortField.value = "emp_code";
+    modalSortDir.value = "asc";
     rosterModalActive.value = true;
 };
-const rosterModalTitle = computed(() => {
-    if (selectedRosterKey.value === "present") return `Present Employees (${props.statusRosters?.present?.length ?? 0})`;
-    if (selectedRosterKey.value === "on_leave") return `Employees On Leave (${props.statusRosters?.on_leave?.length ?? 0})`;
-    return `Absent Employees (${props.statusRosters?.absent?.length ?? 0})`;
+
+const baseRosterRows = computed(() => {
+    if (selectedRosterKey.value === "all") {
+        if (props.statusRosters?.all?.length) return props.statusRosters.all;
+        return [
+            ...(props.statusRosters?.present ?? []),
+            ...(props.statusRosters?.absent ?? []),
+            ...(props.statusRosters?.on_leave ?? []),
+        ];
+    }
+    if (selectedRosterKey.value === "late") {
+        return (props.statusRosters?.present ?? []).filter((r) => r.is_late);
+    }
+    if (selectedRosterKey.value === "early_out") {
+        return (props.statusRosters?.present ?? []).filter((r) => r.is_early_out);
+    }
+    return props.statusRosters?.[selectedRosterKey.value] ?? [];
 });
-const activeRosterRows = computed(() => props.statusRosters?.[selectedRosterKey.value] ?? []);
+
+const modalShiftOptions = computed(() => {
+    const map = new Map();
+    for (const row of baseRosterRows.value) {
+        if (row.shift_code && !map.has(row.shift_code)) {
+            map.set(row.shift_code, row.shift_label || row.shift_code);
+        }
+    }
+    return Array.from(map.entries())
+        .map(([code, label]) => ({ code, label }))
+        .sort((a, b) => a.code.localeCompare(b.code));
+});
+
+const modalDepartmentOptions = computed(() => {
+    const set = new Set();
+    for (const row of baseRosterRows.value) {
+        if (row.department) set.add(row.department);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+});
+
+const modalStatusOptions = computed(() => {
+    const values = new Set();
+    for (const row of baseRosterRows.value) {
+        if (row.status && ["present", "half_day", "fwa"].includes(row.status)) {
+            values.add("Present");
+            if (row.is_late) values.add("Late");
+            if (row.is_early_out) values.add("Early Out");
+            if (!row.is_late) values.add("On Time");
+            if (row.status === "half_day") values.add("Half Day");
+            if (row.status === "fwa") values.add("FWA");
+        } else if (row.status === "absent") {
+            values.add("Absent");
+        } else if (row.status === "on_leave") {
+            values.add("On Leave");
+        } else if (row.display_status) {
+            values.add(row.display_status);
+        }
+    }
+    return Array.from(values);
+});
+
+const rowMatchesStatusFilter = (row, filter) => {
+    if (!filter) return true;
+    const isPresent = ["present", "half_day", "fwa"].includes(row.status);
+    switch (filter) {
+        case "Present":
+            return isPresent;
+        case "On Time":
+            return isPresent && !row.is_late;
+        case "Late":
+            return Boolean(row.is_late);
+        case "Early Out":
+            return Boolean(row.is_early_out);
+        case "Half Day":
+            return row.status === "half_day";
+        case "FWA":
+            return row.status === "fwa";
+        case "Absent":
+            return row.status === "absent";
+        case "On Leave":
+            return row.status === "on_leave";
+        default:
+            return row.display_status === filter;
+    }
+};
+
+const filteredRosterRows = computed(() => {
+    const q = modalSearch.value.trim().toLowerCase();
+    const rows = baseRosterRows.value.filter((row) => {
+        if (modalShiftFilter.value && row.shift_code !== modalShiftFilter.value) return false;
+        if (modalDepartmentFilter.value && row.department !== modalDepartmentFilter.value) return false;
+        if (!rowMatchesStatusFilter(row, modalStatusFilter.value)) return false;
+        if (!q) return true;
+        return [row.emp_code, row.full_name, row.department, row.designation, row.shift_code, row.display_status]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q));
+    });
+
+    const field = modalSortField.value;
+    const dir = modalSortDir.value === "asc" ? 1 : -1;
+    return [...rows].sort((a, b) => {
+        const av = String(a?.[field] ?? "").toLowerCase();
+        const bv = String(b?.[field] ?? "").toLowerCase();
+        return av.localeCompare(bv, undefined, { numeric: true }) * dir;
+    });
+});
+
+const hasActiveModalFilters = computed(
+    () => Boolean(modalSearch.value.trim() || modalShiftFilter.value || modalDepartmentFilter.value || modalStatusFilter.value)
+);
+
+const toggleModalSort = (field) => {
+    if (modalSortField.value === field) {
+        modalSortDir.value = modalSortDir.value === "asc" ? "desc" : "asc";
+    } else {
+        modalSortField.value = field;
+        modalSortDir.value = "asc";
+    }
+};
+
+const sortIndicator = (field) => {
+    if (modalSortField.value !== field) return "↕";
+    return modalSortDir.value === "asc" ? "▲" : "▼";
+};
+
+const statusBadgeClass = (row) => {
+    if (row.status === "absent") return "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300";
+    if (row.status === "on_leave" || row.status === "holiday" || row.status === "week_off") {
+        return "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300";
+    }
+    if (row.is_late) return "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300";
+    if (row.is_early_out) return "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300";
+    return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300";
+};
+
+const rosterModalTitle = computed(() => {
+    const shown = filteredRosterRows.value.length;
+    const total = baseRosterRows.value.length;
+    const countLabel = hasActiveModalFilters.value ? `${shown} of ${total}` : `${total}`;
+    const titles = {
+        all: "All Employees",
+        present: "Present Employees",
+        absent: "Absent Employees",
+        on_leave: "Employees On Leave",
+        late: "Late Arrivals",
+        early_out: "Early Out Employees",
+    };
+    const base = titles[selectedRosterKey.value] ?? "Employees";
+    return modalShiftFilter.value ? `${base} — Shift ${modalShiftFilter.value} (${countLabel})` : `${base} (${countLabel})`;
+});
 
 const scrollToGeo = () => {
     document.getElementById("employee-geo-section")?.scrollIntoView({ behavior: "smooth" });
@@ -99,6 +262,17 @@ const shiftBarOptions = {
     responsive: true,
     maintainAspectRatio: false,
     scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
+    onClick: (_event, elements) => {
+        if (!elements || elements.length === 0) return;
+        const { index, datasetIndex } = elements[0];
+        const shift = props.shiftChart?.[index];
+        if (!shift) return;
+        const statusMap = ["Present", "Absent", "Late", "Early Out"];
+        openRosterModal("all", {
+            shiftCode: shift.shift_code ?? "",
+            statusFilter: statusMap[datasetIndex] ?? "",
+        });
+    },
 };
 
 const donutData = computed(() => ({
@@ -191,17 +365,25 @@ const donutOptions = {
 
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
                 <CardBox class="lg:col-span-2">
-                    <h3 class="font-bold mb-3">Daily Shifts / Schedules</h3>
-                    <div class="h-64">
+                    <div class="flex items-center justify-between mb-1">
+                        <h3 class="font-bold">Daily Shifts / Schedules</h3>
+                        <span class="text-[11px] text-slate-500">Click any bar segment to view employees</span>
+                    </div>
+                    <div class="h-64 cursor-pointer">
                         <Bar :data="shiftBarData" :options="shiftBarOptions" />
                     </div>
                 </CardBox>
                 <CardBox>
                     <div class="flex items-center justify-between mb-2">
                         <h3 class="font-bold">Employees Attendance &amp; Gender</h3>
-                        <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">
+                        <button
+                            type="button"
+                            class="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 hover:bg-indigo-200 transition"
+                            @click="openRosterModal('all')"
+                            title="View all employees"
+                        >
                             Total: {{ kpis.headcount }}
-                        </span>
+                        </button>
                     </div>
                     <p class="text-[11px] text-slate-500 mb-2">Click any slice or pill below to view the employee list.</p>
                     <div class="h-44 cursor-pointer">
@@ -341,36 +523,132 @@ const donutOptions = {
             </div>
         </SectionMain>
 
-        <CardBoxModal v-model="rosterModalActive" :title="rosterModalTitle" buttonLabel="Close">
-            <div class="max-h-80 overflow-y-auto">
-                <table class="w-full text-xs">
-                    <thead>
-                        <tr class="border-b text-left">
-                            <th class="p-2">Emp Code</th>
-                            <th class="p-2">Name</th>
-                            <th class="p-2">Department</th>
-                            <th class="p-2">Detail</th>
+        <CardBoxModal v-model="rosterModalActive" :title="rosterModalTitle" has-cancel full-width>
+            <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pb-2 border-b dark:border-slate-700">
+                <div class="relative flex-1 min-w-[220px]">
+                    <input
+                        v-model="modalSearch"
+                        type="text"
+                        placeholder="Search Emp Code, Name, Dept, Shift..."
+                        class="w-full rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-800 pl-3 pr-8 py-1.5 text-sm focus:border-sky-500 focus:ring-sky-500"
+                    />
+                    <button
+                        v-if="modalSearch"
+                        type="button"
+                        class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        @click="modalSearch = ''"
+                        title="Clear search"
+                    >
+                        ×
+                    </button>
+                </div>
+
+                <select
+                    v-if="modalShiftOptions.length > 0"
+                    v-model="modalShiftFilter"
+                    class="rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-sm py-1.5 pr-8"
+                >
+                    <option value="">All Shifts</option>
+                    <option v-for="s in modalShiftOptions" :key="s.code" :value="s.code">{{ s.label }}</option>
+                </select>
+
+                <select
+                    v-if="modalDepartmentOptions.length > 0"
+                    v-model="modalDepartmentFilter"
+                    class="rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-sm py-1.5 pr-8"
+                >
+                    <option value="">All Departments</option>
+                    <option v-for="dept in modalDepartmentOptions" :key="dept" :value="dept">{{ dept }}</option>
+                </select>
+
+                <select
+                    v-if="modalStatusOptions.length > 0"
+                    v-model="modalStatusFilter"
+                    class="rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-sm py-1.5 pr-8"
+                >
+                    <option value="">All Status</option>
+                    <option v-for="st in modalStatusOptions" :key="st" :value="st">{{ st }}</option>
+                </select>
+
+                <BaseButton
+                    v-if="hasActiveModalFilters"
+                    label="Clear Filters"
+                    color="whiteDark"
+                    small
+                    @click="resetModalFilters"
+                />
+            </div>
+
+            <div class="max-h-[60vh] overflow-auto rounded border border-slate-200 dark:border-slate-700">
+                <table class="w-full text-sm">
+                    <thead class="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                        <tr class="border-b dark:border-slate-700 text-left">
+                            <th class="p-2.5 w-10">#</th>
+                            <th class="p-2.5 cursor-pointer select-none whitespace-nowrap" @click="toggleModalSort('emp_code')">
+                                Emp Code <span class="text-xs opacity-60">{{ sortIndicator('emp_code') }}</span>
+                            </th>
+                            <th class="p-2.5 cursor-pointer select-none whitespace-nowrap" @click="toggleModalSort('full_name')">
+                                Employee Name <span class="text-xs opacity-60">{{ sortIndicator('full_name') }}</span>
+                            </th>
+                            <th class="p-2.5 cursor-pointer select-none whitespace-nowrap" @click="toggleModalSort('department')">
+                                Department <span class="text-xs opacity-60">{{ sortIndicator('department') }}</span>
+                            </th>
+                            <th class="p-2.5 cursor-pointer select-none whitespace-nowrap" @click="toggleModalSort('shift_code')">
+                                Shift <span class="text-xs opacity-60">{{ sortIndicator('shift_code') }}</span>
+                            </th>
+                            <th class="p-2.5 cursor-pointer select-none whitespace-nowrap" @click="toggleModalSort('display_status')">
+                                Status <span class="text-xs opacity-60">{{ sortIndicator('display_status') }}</span>
+                            </th>
+                            <th class="p-2.5 cursor-pointer select-none whitespace-nowrap" @click="toggleModalSort('in_time')">
+                                Time In <span class="text-xs opacity-60">{{ sortIndicator('in_time') }}</span>
+                            </th>
+                            <th class="p-2.5 cursor-pointer select-none whitespace-nowrap" @click="toggleModalSort('out_time')">
+                                Time Out <span class="text-xs opacity-60">{{ sortIndicator('out_time') }}</span>
+                            </th>
+                            <th class="p-2.5 whitespace-nowrap">Worked / Detail</th>
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-if="activeRosterRows.length === 0">
-                            <td colspan="4" class="p-4 text-center text-slate-500">No employees in this category.</td>
+                        <tr v-if="filteredRosterRows.length === 0">
+                            <td colspan="9" class="p-6 text-center text-slate-500">
+                                {{ hasActiveModalFilters ? 'No employees match the current search/filter criteria.' : 'No employees in this category.' }}
+                            </td>
                         </tr>
-                        <tr v-for="row in activeRosterRows" :key="row.id" class="border-b">
-                            <td class="p-2 font-mono">{{ row.emp_code }}</td>
-                            <td class="p-2 font-semibold">{{ row.full_name }}</td>
-                            <td class="p-2">{{ row.department ?? '-' }}</td>
-                            <td class="p-2">
-                                <span v-if="selectedRosterKey === 'present'">
-                                    {{ row.in_time ?? '-' }} - {{ row.out_time ?? '-' }} ({{ row.worked_hm }})
+                        <tr
+                            v-for="(row, idx) in filteredRosterRows"
+                            :key="row.id"
+                            class="border-b dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                        >
+                            <td class="p-2.5 text-xs text-slate-500">{{ idx + 1 }}</td>
+                            <td class="p-2.5 font-mono text-xs whitespace-nowrap">{{ row.emp_code }}</td>
+                            <td class="p-2.5 font-semibold whitespace-nowrap">{{ row.full_name }}</td>
+                            <td class="p-2.5 whitespace-nowrap">{{ row.department ?? '-' }}</td>
+                            <td class="p-2.5 font-mono text-xs whitespace-nowrap">{{ row.shift_code ?? '-' }}</td>
+                            <td class="p-2.5 whitespace-nowrap">
+                                <span class="px-2 py-0.5 rounded-full text-xs font-semibold" :class="statusBadgeClass(row)">
+                                    {{ row.display_status ?? row.status ?? '-' }}
                                 </span>
-                                <span v-else-if="selectedRosterKey === 'on_leave'">{{ row.leave_code ?? 'Leave' }}</span>
-                                <span v-else>{{ row.designation ?? 'Absent' }}</span>
+                            </td>
+                            <td class="p-2.5 font-mono text-xs whitespace-nowrap">{{ row.in_time ?? '-' }}</td>
+                            <td class="p-2.5 font-mono text-xs whitespace-nowrap">{{ row.out_time ?? '-' }}</td>
+                            <td class="p-2.5 text-xs whitespace-nowrap">
+                                <span v-if="['present', 'half_day', 'fwa'].includes(row.status)">{{ row.worked_hm ?? '-' }}</span>
+                                <span v-else-if="row.status === 'on_leave'">{{ row.leave_code ?? 'Leave' }}</span>
+                                <span v-else>{{ row.designation ?? '-' }}</span>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+
+            <template #footer>
+                <div class="flex items-center justify-between">
+                    <span class="text-xs text-slate-500">
+                        Showing {{ filteredRosterRows.length }} of {{ baseRosterRows.length }} employee{{ baseRosterRows.length === 1 ? '' : 's' }}
+                    </span>
+                    <BaseButton label="Close" color="info" @click="rosterModalActive = false" />
+                </div>
+            </template>
         </CardBoxModal>
 
         <CardBoxModal

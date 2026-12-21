@@ -58,10 +58,10 @@ const keydownHandler = (e) => {
   emit("formSubmit")
 }
 function getColumn(key) {
-  let foundcoulmn = null;
+  let foundcoulmn = {};
   props.columns.forEach(element => {
     if (element.key == key) {
-      foundcoulmn = element.extra;
+      foundcoulmn = element.extra || {};
       return;
     }
   });

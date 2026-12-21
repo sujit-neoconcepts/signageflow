@@ -301,6 +301,12 @@ export default [
         icon: mdiAccountGroup,
         menu: [
             {
+                route: "hrms.dashboard",
+                label: "Dashboard",
+                icon: mdiViewDashboard,
+                permission: "hrmsDashboard_view",
+            },
+            {
                 label: "Core & Organization",
                 icon: mdiSitemap,
                 menu: [

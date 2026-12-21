@@ -22,6 +22,11 @@ class LeaveDashboardController extends Controller
 
     public function index(Request $request)
     {
+        return Inertia::render('Hrms/Leave/Dashboard', $this->buildDashboardData($request));
+    }
+
+    public function buildDashboardData(Request $request): array
+    {
         $month = (int) $request->input('month', now()->month);
         $year = (int) $request->input('year', now()->year);
         $trendRange = $request->input('trend_range', 'monthly'); // weekly | monthly | yearly
@@ -94,7 +99,7 @@ class LeaveDashboardController extends Controller
             ->keys()
             ->first();
 
-        return Inertia::render('Hrms/Leave/Dashboard', [
+        return [
             'month' => $month,
             'year' => $year,
             'trendRange' => $trendRange,
@@ -114,6 +119,6 @@ class LeaveDashboardController extends Controller
                 'categories' => Category::where('is_active', true)->orderBy('name')->get(['id', 'name']),
                 'leaveTypes' => LeaveType::where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
             ],
-        ]);
+        ];
     }
 }

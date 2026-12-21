@@ -31,10 +31,15 @@ class AttendanceDashboardController extends Controller
 
     public function index(Request $request)
     {
+        return Inertia::render('Hrms/Attendance/Dashboard', $this->buildDashboardData($request));
+    }
+
+    public function buildDashboardData(Request $request): array
+    {
         $date = Carbon::parse($request->input('date', now()->toDateString()))->toDateString();
         $orgFilters = $request->only(['company_id', 'department_id', 'section_id', 'designation_id', 'category_id', 'extra_classification_id']);
 
-        $activeEmployees = Employee::active()->filterByOrg($orgFilters)->with(['department:id,name', 'designation:id,name', 'defaultShift:id,code,name'])->get();
+        $activeEmployees = Employee::active()->filterByOrg($orgFilters)->with(['department:id,name', 'designation:id,name', 'defaultShift:id,code,name,start_time,end_time'])->get();
         $empIds = $activeEmployees->pluck('id');
         $headcount = $activeEmployees->count();
 
@@ -68,6 +73,8 @@ class AttendanceDashboardController extends Controller
             $shiftDays = $days->only($shiftEmpIds->all());
 
             return [
+                'shift_id' => $shift->id,
+                'shift_code' => $shift->code,
                 'label' => $shift->code.': '.substr($shift->start_time, 0, 5).'-'.substr($shift->end_time, 0, 5),
                 'present' => $shiftDays->whereIn('status', ['present', 'half_day', 'fwa'])->count(),
                 'absent' => max(0, $shiftEmpIds->count() - $shiftDays->whereIn('status', ['present', 'half_day', 'fwa', 'on_leave', 'holiday', 'week_off'])->count()),
@@ -118,33 +125,52 @@ class AttendanceDashboardController extends Controller
             'other' => $activeEmployees->whereNotIn('gender', ['male', 'female'])->count(),
         ];
 
+        $formatRosterRow = function (Employee $emp) use ($days) {
+            $d = $days->get($emp->id);
+            $status = $d?->status ?? 'absent';
+            $isLate = (bool) ($d?->is_late ?? false);
+            $isEarlyOut = (bool) ($d?->is_early_out ?? false);
+
+            $displayStatus = match (true) {
+                $status === 'absent' => 'Absent',
+                $status === 'on_leave' => $d?->leave_code ?: 'On Leave',
+                $status === 'holiday' => 'Holiday',
+                $status === 'week_off' => 'Week Off',
+                $isLate => 'Late',
+                $isEarlyOut => 'Early Out',
+                $status === 'half_day' => 'Half Day',
+                $status === 'fwa' => 'FWA',
+                default => 'On Time',
+            };
+
+            return [
+                'id' => $emp->id,
+                'emp_code' => $emp->emp_code,
+                'full_name' => $emp->full_name,
+                'department' => $emp->department?->name,
+                'designation' => $emp->designation?->name,
+                'shift_code' => $emp->defaultShift?->code,
+                'shift_label' => $emp->defaultShift
+                    ? $emp->defaultShift->code.': '.substr($emp->defaultShift->start_time, 0, 5).'-'.substr($emp->defaultShift->end_time, 0, 5)
+                    : null,
+                'status' => $status,
+                'display_status' => $displayStatus,
+                'is_late' => $isLate,
+                'is_early_out' => $isEarlyOut,
+                'in_time' => $d?->first_in_at?->format('H:i'),
+                'out_time' => $d?->last_out_at?->format('H:i'),
+                'worked_hm' => AttendanceCalculationService::formatMinutes($d?->worked_minutes),
+                'leave_code' => $d?->leave_code,
+            ];
+        };
+
+        $allRoster = $activeEmployees->map($formatRosterRow)->values();
+
         $statusRosters = [
-            'present' => $activeEmployees->filter(function (Employee $emp) use ($days) {
-                $d = $days->get($emp->id);
-
-                return $d && in_array($d->status, ['present', 'half_day', 'fwa'], true);
-            })->map(fn (Employee $emp) => [
-                'id' => $emp->id,
-                'emp_code' => $emp->emp_code,
-                'full_name' => $emp->full_name,
-                'department' => $emp->department?->name,
-                'status' => $days->get($emp->id)?->status,
-                'in_time' => $days->get($emp->id)?->first_in_at?->format('H:i'),
-                'out_time' => $days->get($emp->id)?->last_out_at?->format('H:i'),
-                'worked_hm' => AttendanceCalculationService::formatMinutes($days->get($emp->id)?->worked_minutes),
-            ])->values(),
-            'absent' => $absentRoster,
-            'on_leave' => $activeEmployees->filter(function (Employee $emp) use ($days) {
-                $d = $days->get($emp->id);
-
-                return $d && $d->status === 'on_leave';
-            })->map(fn (Employee $emp) => [
-                'id' => $emp->id,
-                'emp_code' => $emp->emp_code,
-                'full_name' => $emp->full_name,
-                'department' => $emp->department?->name,
-                'leave_code' => $days->get($emp->id)?->leave_code,
-            ])->values(),
+            'all' => $allRoster,
+            'present' => $allRoster->filter(fn (array $row) => in_array($row['status'], ['present', 'half_day', 'fwa'], true))->values(),
+            'absent' => $allRoster->filter(fn (array $row) => $row['status'] === 'absent')->values(),
+            'on_leave' => $allRoster->filter(fn (array $row) => $row['status'] === 'on_leave')->values(),
         ];
 
         $geoPunches = AttendancePunch::with(['employee:id,emp_code,full_name,department_id', 'employee.department:id,name', 'workLocation:id,name'])
@@ -181,7 +207,7 @@ class AttendanceDashboardController extends Controller
                 ];
             })->values();
 
-        return Inertia::render('Hrms/Attendance/Dashboard', [
+        return [
             'date' => $date,
             'filters' => $orgFilters,
             'kpis' => [
@@ -209,7 +235,7 @@ class AttendanceDashboardController extends Controller
                 'categories' => Category::where('is_active', true)->orderBy('name')->get(['id', 'name']),
                 'extraClassifications' => ExtraClassification::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             ],
-        ]);
+        ];
     }
 
     public function exportDaily(Request $request)

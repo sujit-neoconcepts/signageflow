@@ -89,7 +89,15 @@ class EmployeeController extends Controller
                     $query->orWhere('hrms_employees.emp_code', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_employees.full_name', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_employees.phone', 'LIKE', "%{$value}%")
+                        ->orWhere('hrms_employees.personal_phone', 'LIKE', "%{$value}%")
+                        ->orWhere('users.phone', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_employees.official_email', 'LIKE', "%{$value}%")
+                        ->orWhere('hrms_employees.personal_email', 'LIKE', "%{$value}%")
+                        ->orWhere('users.email', 'LIKE', "%{$value}%")
+                        ->orWhere('hrms_employees.aadhaar_number', 'LIKE', "%{$value}%")
+                        ->orWhere('hrms_employees.aadhaar_last4', 'LIKE', "%{$value}%")
+                        ->orWhere('hrms_employees.uan_number', 'LIKE', "%{$value}%")
+                        ->orWhere('hrms_employees.pan_number', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_companies.name', 'LIKE', "%{$value}%")
                         ->orWhere('hrms_departments.name', 'LIKE', "%{$value}%");
                 });
@@ -114,6 +122,28 @@ class EmployeeController extends Controller
             ->allowedFilters([
                 'emp_code',
                 'full_name',
+                AllowedFilter::callback('email', function ($query, $value) {
+                    $query->where(function ($q) use ($value) {
+                        $q->where('hrms_employees.official_email', 'LIKE', "%{$value}%")
+                            ->orWhere('hrms_employees.personal_email', 'LIKE', "%{$value}%")
+                            ->orWhere('users.email', 'LIKE', "%{$value}%");
+                    });
+                }),
+                AllowedFilter::callback('phone', function ($query, $value) {
+                    $query->where(function ($q) use ($value) {
+                        $q->where('hrms_employees.phone', 'LIKE', "%{$value}%")
+                            ->orWhere('hrms_employees.personal_phone', 'LIKE', "%{$value}%")
+                            ->orWhere('users.phone', 'LIKE', "%{$value}%");
+                    });
+                }),
+                AllowedFilter::callback('aadhaar', function ($query, $value) {
+                    $query->where(function ($q) use ($value) {
+                        $q->where('hrms_employees.aadhaar_number', 'LIKE', "%{$value}%")
+                            ->orWhere('hrms_employees.aadhaar_last4', 'LIKE', "%{$value}%");
+                    });
+                }),
+                AllowedFilter::partial('uan_number', 'hrms_employees.uan_number'),
+                AllowedFilter::partial('pan_number', 'hrms_employees.pan_number'),
                 AllowedFilter::exact('company_id', 'hrms_employees.company_id'),
                 AllowedFilter::exact('department_id', 'hrms_employees.department_id'),
                 AllowedFilter::exact('designation_id', 'hrms_employees.designation_id'),
@@ -159,6 +189,11 @@ class EmployeeController extends Controller
             $table->withGlobalSearch()
                 ->column('emp_code', 'Emp Code', searchable: true, sortable: true)
                 ->column('full_name', 'Name', searchable: true, sortable: true)
+                ->searchInput(key: 'email', label: 'Email')
+                ->searchInput(key: 'phone', label: 'Phone')
+                ->searchInput(key: 'aadhaar', label: 'Aadhaar')
+                ->searchInput(key: 'uan_number', label: 'UAN')
+                ->searchInput(key: 'pan_number', label: 'PAN')
                 ->column('company_name', 'Company', searchable: false, sortable: true)
                 ->column('department_name', 'Department', searchable: false, sortable: true)
                 ->column('designation_name', 'Designation', searchable: false, sortable: true)
