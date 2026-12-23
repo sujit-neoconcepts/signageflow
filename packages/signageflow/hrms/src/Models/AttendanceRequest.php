@@ -11,7 +11,7 @@ class AttendanceRequest extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'attendance_date' => 'date',
+        'attendance_date' => 'date:Y-m-d',
         'requested_in_at' => 'datetime',
         'requested_out_at' => 'datetime',
         'l1_acted_at' => 'datetime',

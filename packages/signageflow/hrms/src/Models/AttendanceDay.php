@@ -11,7 +11,7 @@ class AttendanceDay extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'attendance_date' => 'date',
+        'attendance_date' => 'date:Y-m-d',
         'first_in_at' => 'datetime',
         'last_out_at' => 'datetime',
         'is_late' => 'boolean',

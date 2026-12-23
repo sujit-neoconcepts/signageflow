@@ -11,7 +11,7 @@ class PermissionRequest extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'permission_date' => 'date',
+        'permission_date' => 'date:Y-m-d',
         'acted_at' => 'datetime',
     ];
 

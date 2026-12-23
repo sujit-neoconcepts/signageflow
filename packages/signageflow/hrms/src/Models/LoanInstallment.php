@@ -11,7 +11,7 @@ class LoanInstallment extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'due_date' => 'date',
+        'due_date' => 'date:Y-m-d',
         'emi_amount' => 'float',
         'principal_component' => 'float',
         'interest_component' => 'float',

@@ -15,8 +15,8 @@ class Loan extends Model
         'interest_rate' => 'float',
         'emi_amount' => 'float',
         'outstanding_amount' => 'float',
-        'disbursed_date' => 'date',
-        'start_deduction_date' => 'date',
+        'disbursed_date' => 'date:Y-m-d',
+        'start_deduction_date' => 'date:Y-m-d',
     ];
 
     public function employee()

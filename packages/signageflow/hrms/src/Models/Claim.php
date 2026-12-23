@@ -11,7 +11,7 @@ class Claim extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'claim_date' => 'date',
+        'claim_date' => 'date:Y-m-d',
         'amount' => 'float',
         'l1_acted_at' => 'datetime',
         'l2_acted_at' => 'datetime',

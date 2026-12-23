@@ -11,7 +11,7 @@ class GlBatch extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'voucher_date' => 'date',
+        'voucher_date' => 'date:Y-m-d',
         'entries_json' => 'array',
         'total_debit' => 'float',
         'total_credit' => 'float',

@@ -14,7 +14,7 @@ class SalaryRevision extends Model
         'previous_ctc' => 'float',
         'new_ctc' => 'float',
         'increment_percent' => 'float',
-        'effective_from' => 'date',
+        'effective_from' => 'date:Y-m-d',
         'arrear_applicable' => 'boolean',
     ];
 

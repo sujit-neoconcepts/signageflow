@@ -11,8 +11,8 @@ class SalaryStructure extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'effective_from' => 'date',
-        'effective_to' => 'date',
+        'effective_from' => 'date:Y-m-d',
+        'effective_to' => 'date:Y-m-d',
         'monthly_ctc' => 'float',
         'monthly_gross' => 'float',
         'basic_salary' => 'float',

@@ -11,7 +11,7 @@ class OvertimeApproval extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'attendance_date' => 'date',
+        'attendance_date' => 'date:Y-m-d',
         'acted_at' => 'datetime',
     ];
 

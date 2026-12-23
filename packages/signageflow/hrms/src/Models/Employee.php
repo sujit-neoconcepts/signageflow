@@ -16,11 +16,11 @@ class Employee extends Model
     protected $hidden = ['kiosk_pin_hash'];
 
     protected $casts = [
-        'dob' => 'date',
-        'date_of_joining' => 'date',
-        'confirmation_date' => 'date',
-        'date_of_exit' => 'date',
-        'resignation_date' => 'date',
+        'dob' => 'date:Y-m-d',
+        'date_of_joining' => 'date:Y-m-d',
+        'confirmation_date' => 'date:Y-m-d',
+        'date_of_exit' => 'date:Y-m-d',
+        'resignation_date' => 'date:Y-m-d',
         'profile_submitted_at' => 'datetime',
         'profile_reviewed_at' => 'datetime',
         'selfie_required' => 'boolean',

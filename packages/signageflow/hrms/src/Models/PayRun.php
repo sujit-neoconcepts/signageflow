@@ -11,8 +11,8 @@ class PayRun extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'period_start' => 'date',
-        'period_end' => 'date',
+        'period_start' => 'date:Y-m-d',
+        'period_end' => 'date:Y-m-d',
         'sync_options' => 'array',
         'total_gross' => 'float',
         'total_deductions' => 'float',

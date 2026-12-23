@@ -12,7 +12,7 @@ class AttendancePunch extends Model
 
     protected $casts = [
         'punched_at' => 'datetime',
-        'punch_date' => 'date',
+        'punch_date' => 'date:Y-m-d',
         'latitude' => 'float',
         'longitude' => 'float',
         'distance_meters' => 'float',

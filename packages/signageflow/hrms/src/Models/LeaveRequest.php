@@ -11,8 +11,8 @@ class LeaveRequest extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'start_date' => 'date',
-        'end_date' => 'date',
+        'start_date' => 'date:Y-m-d',
+        'end_date' => 'date:Y-m-d',
         'total_days' => 'float',
         'l1_acted_at' => 'datetime',
         'l2_acted_at' => 'datetime',

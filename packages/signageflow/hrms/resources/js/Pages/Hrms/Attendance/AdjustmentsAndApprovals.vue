@@ -100,8 +100,8 @@ const submitRegReject = () => {
 const openRegModifyModal = (row) => {
     regTarget.value = row;
     regModifyForm.approval_status = row.approval_status === "rejected" ? "approved" : "rejected";
-    regModifyForm.requested_in_time = row.requested_in_at ? row.requested_in_at.slice(11, 16) : "";
-    regModifyForm.requested_out_time = row.requested_out_at ? row.requested_out_at.slice(11, 16) : "";
+    regModifyForm.requested_in_time = row.requested_in_at ? formatTime(row.requested_in_at) : "";
+    regModifyForm.requested_out_time = row.requested_out_at ? formatTime(row.requested_out_at) : "";
     regModifyForm.rejection_reason = row.rejection_reason || "";
     isRegModifyModalActive.value = true;
 };

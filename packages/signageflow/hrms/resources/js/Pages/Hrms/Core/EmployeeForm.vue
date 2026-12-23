@@ -135,10 +135,25 @@ const indianStateOpts = computed(() => [
     { id: "", label: "-- Select State --" },
     ...(props.orgOptions.indianStates || []),
 ]);
+const formatLocalYmd = (d) => {
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+};
+
+const toDateInput = (val) => {
+    if (!val) return "";
+    const str = String(val);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const d = new Date(str);
+    return Number.isNaN(d.getTime()) ? str.slice(0, 10) : formatLocalYmd(d);
+};
+
 const maxAdultDob = computed(() => {
     const d = new Date();
     d.setFullYear(d.getFullYear() - 18);
-    return d.toISOString().slice(0, 10);
+    return formatLocalYmd(d);
 });
 const statusOpts = [
     { id: "active", label: "Active" },
@@ -255,13 +270,13 @@ const form = useForm({
     marital_status: findOpt(maritalOpts, props.employee?.marital_status ?? ""),
     blood_group: findOpt(bloodGroupOpts, props.employee?.blood_group ?? ""),
     nationality: props.employee?.nationality ?? "Indian",
-    dob: props.employee?.dob?.slice(0, 10) ?? "",
-    date_of_joining: props.employee?.date_of_joining?.slice(0, 10) ?? new Date().toISOString().slice(0, 10),
-    confirmation_date: props.employee?.confirmation_date?.slice(0, 10) ?? "",
+    dob: toDateInput(props.employee?.dob),
+    date_of_joining: toDateInput(props.employee?.date_of_joining) || formatLocalYmd(new Date()),
+    confirmation_date: toDateInput(props.employee?.confirmation_date),
     probation_months: props.employee?.probation_months ?? 0,
-    resignation_date: props.employee?.resignation_date?.slice(0, 10) ?? "",
+    resignation_date: toDateInput(props.employee?.resignation_date),
     resignation_reason: props.employee?.resignation_reason ?? "",
-    date_of_exit: props.employee?.date_of_exit?.slice(0, 10) ?? "",
+    date_of_exit: toDateInput(props.employee?.date_of_exit),
     employment_status: findOpt(statusOpts, props.employee?.employment_status ?? "active"),
     employment_type: findOpt(typeOpts, props.employee?.employment_type ?? "permanent"),
     department_id: findOpt(initialDeptOpts, initialDeptId),
@@ -339,7 +354,7 @@ const form = useForm({
     salary_monthly_gross: props.activeSalaryStructure?.monthly_gross ?? "",
     salary_basic_salary: props.activeSalaryStructure?.basic_salary ?? "",
     salary_monthly_ctc: props.activeSalaryStructure?.monthly_ctc ?? "",
-    salary_effective_from: props.activeSalaryStructure?.effective_from?.slice(0, 10) ?? "",
+    salary_effective_from: toDateInput(props.activeSalaryStructure?.effective_from),
 });
 
 const selectedCompanyId = computed(() => unwrap(form.company_id));
@@ -528,7 +543,7 @@ const syncConfirmationFromProbation = () => {
     const doj = new Date(form.date_of_joining + "T00:00:00");
     if (Number.isNaN(doj.getTime())) return;
     doj.setMonth(doj.getMonth() + months);
-    form.confirmation_date = doj.toISOString().slice(0, 10);
+    form.confirmation_date = formatLocalYmd(doj);
 };
 
 const syncProbationFromConfirmation = () => {

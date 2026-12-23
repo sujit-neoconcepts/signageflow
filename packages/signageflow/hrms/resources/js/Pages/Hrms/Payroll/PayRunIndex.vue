@@ -36,8 +36,11 @@ const now = new Date();
 const currentYear = now.getFullYear();
 const currentMonth = now.getMonth() + 1;
 
-const firstDay = new Date(currentYear, currentMonth - 1, 1).toISOString().substring(0, 10);
-const lastDay = new Date(currentYear, currentMonth, 0).toISOString().substring(0, 10);
+const formatLocalYmd = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+const firstDay = formatLocalYmd(new Date(currentYear, currentMonth - 1, 1));
+const lastDay = formatLocalYmd(new Date(currentYear, currentMonth, 0));
 
 const payGroupOpts = computed(() =>
     (props.payGroups || []).map((p) => ({

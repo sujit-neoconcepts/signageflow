@@ -11,8 +11,8 @@ class CompOff extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'worked_date' => 'date',
-        'expires_at' => 'date',
+        'worked_date' => 'date:Y-m-d',
+        'expires_at' => 'date:Y-m-d',
         'days_earned' => 'float',
     ];
 

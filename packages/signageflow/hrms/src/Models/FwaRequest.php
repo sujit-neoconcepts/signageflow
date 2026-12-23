@@ -11,8 +11,8 @@ class FwaRequest extends Model
     protected $guarded = ['id'];
 
     protected $casts = [
-        'start_date' => 'date',
-        'end_date' => 'date',
+        'start_date' => 'date:Y-m-d',
+        'end_date' => 'date:Y-m-d',
         'acted_at' => 'datetime',
     ];
 
