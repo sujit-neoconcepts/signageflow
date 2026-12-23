@@ -201,12 +201,8 @@ class PurchaseController extends Controller
             ->paginate($perPage)
             ->withQueryString();
 
-        if (Auth::user()->can('purchase_delete')) {
-            $this->resourceNeo['bulkActions'] = ['bulk_delete' => []];
-        }
-
         if (Auth::user()->can('purchase_export')) {
-            $this->resourceNeo['bulkActions']['csvExport'] = [];
+            $this->resourceNeo['bulkActions'] = ['csvExport' => []];
         }
         $this->resourceNeo['actions'] = ['r'];
 
@@ -602,23 +598,54 @@ class PurchaseController extends Controller
      */
     public function destroy(Purchase $purchase)
     {
-        $invoiceQuery = $this->getInvoiceLinesQuery($purchase);
-        $invoiceLines = $invoiceQuery->get();
-
-        if ($invoiceLines->isEmpty()) {
-            return redirect()->back()->with('message', 'Purchase Deleted !!');
+        if ((int) $purchase->entry_type !== 0) {
+            return redirect()->back()->with([
+                'message' => 'Purchase could not be deleted. Record is not a purchase entry.',
+                'msg_type' => 'danger',
+            ]);
         }
 
-        $purchaseInfoId = $invoiceLines->first()->purchase_info_id;
-        $lineIds = $invoiceLines->pluck('id')->all();
+        $deletedLineIds = [];
+        $purchaseInfoId = $purchase->purchase_info_id;
 
-        if (! empty($purchaseInfoId)) {
-            PurchaseInfo::where('id', $purchaseInfoId)->delete();
+        DB::transaction(function () use ($purchase, $purchaseInfoId, &$deletedLineIds) {
+            if (! empty($purchaseInfoId)) {
+                $lineIds = Purchase::where('entry_type', 0)
+                    ->where('purchase_info_id', $purchaseInfoId)
+                    ->pluck('id')
+                    ->all();
+
+                $deletedCount = Purchase::where('entry_type', 0)
+                    ->where('purchase_info_id', $purchaseInfoId)
+                    ->delete();
+
+                PurchaseInfo::where('id', $purchaseInfoId)->delete();
+
+                if ($deletedCount > 0) {
+                    $deletedLineIds = $lineIds;
+                }
+            } else {
+                $deletedCount = Purchase::where('entry_type', 0)
+                    ->whereNull('purchase_info_id')
+                    ->where('id', $purchase->id)
+                    ->delete();
+
+                if ($deletedCount > 0) {
+                    $deletedLineIds = [$purchase->id];
+                }
+            }
+        });
+
+        if (empty($deletedLineIds)) {
+            return redirect()->back()->with([
+                'message' => 'Purchase could not be deleted. No matching records were removed.',
+                'msg_type' => 'danger',
+            ]);
         }
 
-        \ActivityLog::add(['action' => 'deleted', 'module' => 'purchase', 'data_key' => implode(',', $lineIds)]);
+        \ActivityLog::add(['action' => 'deleted', 'module' => 'purchase', 'data_key' => implode(',', $deletedLineIds)]);
 
-        return redirect()->back()->with('message', 'Purchase Deleted !!');
+        return redirect()->back()->with(['message' => 'Purchase Deleted !!', 'msg_type' => 'info']);
     }
 
     /**
@@ -628,36 +655,78 @@ class PurchaseController extends Controller
     {
         $purchaseIds = request('ids', []);
 
-        $purchases = Purchase::whereIn('id', $purchaseIds)->get();
-        $groupMap = [];
-
-        foreach ($purchases as $purchase) {
-            $groupKey = 'info:'.$purchase->purchase_info_id;
-            $groupMap[$groupKey] = $purchase;
+        if (empty($purchaseIds)) {
+            return redirect()->back()->with([
+                'message' => 'No purchases selected for deletion.',
+                'msg_type' => 'danger',
+            ]);
         }
 
+        $purchases = Purchase::whereIn('id', $purchaseIds)
+            ->where('entry_type', 0)
+            ->get();
+
+        if ($purchases->isEmpty()) {
+            return redirect()->back()->with([
+                'message' => 'Purchase could not be deleted. No matching records found.',
+                'msg_type' => 'danger',
+            ]);
+        }
+
+        $infoIds = $purchases->pluck('purchase_info_id')->filter()->unique()->values()->all();
+        $orphanIds = $purchases->whereNull('purchase_info_id')->pluck('id')->unique()->values()->all();
         $allDeletedLineIds = [];
 
-        foreach ($groupMap as $purchase) {
-            $invoiceLines = $this->getInvoiceLinesQuery($purchase)->get();
-            if ($invoiceLines->isEmpty()) {
-                continue;
-            }
+        DB::transaction(function () use ($infoIds, $orphanIds, &$allDeletedLineIds) {
+            foreach ($infoIds as $purchaseInfoId) {
+                $lineIds = Purchase::where('entry_type', 0)
+                    ->where('purchase_info_id', $purchaseInfoId)
+                    ->pluck('id')
+                    ->all();
 
-            $purchaseInfoId = $invoiceLines->first()->purchase_info_id;
-            $lineIds = $invoiceLines->pluck('id')->all();
+                $deletedCount = Purchase::where('entry_type', 0)
+                    ->where('purchase_info_id', $purchaseInfoId)
+                    ->delete();
 
-            if (! empty($purchaseInfoId)) {
                 PurchaseInfo::where('id', $purchaseInfoId)->delete();
+
+                if ($deletedCount > 0) {
+                    $allDeletedLineIds = array_merge($allDeletedLineIds, $lineIds);
+                }
             }
 
-            $allDeletedLineIds = array_merge($allDeletedLineIds, $lineIds);
+            if (! empty($orphanIds)) {
+                $deletedOrphans = Purchase::where('entry_type', 0)
+                    ->whereNull('purchase_info_id')
+                    ->whereIn('id', $orphanIds)
+                    ->get()
+                    ->pluck('id')
+                    ->all();
+
+                if (! empty($deletedOrphans)) {
+                    $deletedCount = Purchase::where('entry_type', 0)
+                        ->whereNull('purchase_info_id')
+                        ->whereIn('id', $deletedOrphans)
+                        ->delete();
+
+                    if ($deletedCount > 0) {
+                        $allDeletedLineIds = array_merge($allDeletedLineIds, $deletedOrphans);
+                    }
+                }
+            }
+        });
+
+        if (empty($allDeletedLineIds)) {
+            return redirect()->back()->with([
+                'message' => 'Purchase could not be deleted. No matching records were removed.',
+                'msg_type' => 'danger',
+            ]);
         }
 
         $uname = (count($allDeletedLineIds) > 50) ? 'Many' : implode(',', $allDeletedLineIds);
         \ActivityLog::add(['action' => 'deleted', 'module' => 'purchase', 'data_key' => $uname]);
 
-        return redirect()->back()->with('message', 'Selected Purchase Deleted !!');
+        return redirect()->back()->with(['message' => 'Selected Purchase Deleted !!', 'msg_type' => 'info']);
     }
 
     /**

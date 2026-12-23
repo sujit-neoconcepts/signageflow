@@ -44,7 +44,7 @@ class SigninLog extends Model
             } else {
                 info('Error: Super admin user with ID 1 not found. Cannot send sign-in log email.');
             }
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             info('Error: '.$e->getMessage());
         }
     }
