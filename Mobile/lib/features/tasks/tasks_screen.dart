@@ -728,10 +728,12 @@ class _CompleteTaskSheetState extends State<CompleteTaskSheet> {
   }
 
   Future<void> _pickFiles() async {
-    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
-    if (result != null) {
+    final files = await FilePicker.pickFiles();
+    if (files.isNotEmpty) {
       setState(
-        () => _files.addAll(result.paths.whereType<String>().map(File.new)),
+        () => _files.addAll(
+          files.map((f) => f.path).whereType<String>().map(File.new),
+        ),
       );
     }
   }
@@ -1115,10 +1117,12 @@ class _CommentsPanelState extends State<CommentsPanel> {
   bool _saving = false;
 
   Future<void> _pickFiles() async {
-    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
-    if (result != null) {
+    final files = await FilePicker.pickFiles();
+    if (files.isNotEmpty) {
       setState(
-        () => _files.addAll(result.paths.whereType<String>().map(File.new)),
+        () => _files.addAll(
+          files.map((f) => f.path).whereType<String>().map(File.new),
+        ),
       );
     }
   }

@@ -200,9 +200,9 @@ class LeaveSelfServiceScreenState extends State<LeaveSelfServiceScreen> {
               const SizedBox(height: 10),
               TextButton.icon(
                 onPressed: () async {
-                  final res = await FilePicker.platform.pickFiles();
-                  if (res != null && res.files.single.path != null) {
-                    setModalState(() => attachment = File(res.files.single.path!));
+                  final file = await FilePicker.pickFile();
+                  if (file?.path != null) {
+                    setModalState(() => attachment = File(file!.path!));
                   }
                 },
                 icon: const Icon(Icons.attach_file_rounded),
