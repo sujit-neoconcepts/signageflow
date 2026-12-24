@@ -709,4 +709,106 @@ class HrmsOnboardingAndAttendanceUpdatesTest extends HrmsTestCase
                 && str_contains((string) ($body['template']['components'][0]['parameters'][1]['text'] ?? ''), 'Key: Sign@1234');
         });
     }
+
+    public function test_employee_update_validates_phone_against_submitted_user_id(): void
+    {
+        $fx = $this->makeOrgFixture('UL');
+
+        $wrongUser = User::create([
+            'name' => 'Wrong User',
+            'email' => 'wrong@example.com',
+            'phone' => '9111111111',
+            'password' => 'secret',
+        ]);
+
+        $actualUser = User::create([
+            'name' => 'Actual User',
+            'email' => null,
+            'phone' => '9883832295',
+            'password' => 'secret',
+        ]);
+
+        $emp = Employee::create([
+            'company_id' => $fx['company']->id,
+            'department_id' => $fx['dept']->id,
+            'work_location_id' => $fx['loc']->id,
+            'pay_group_id' => $fx['pg']->id,
+            'user_id' => $wrongUser->id,
+            'emp_code' => 'UL-0001',
+            'first_name' => 'Nitya',
+            'full_name' => 'Nitya',
+            'phone' => '9883832295',
+            'date_of_joining' => '2026-12-01',
+            'employment_status' => 'active',
+            'employment_type' => 'permanent',
+            'geofence_mode' => 'inherit',
+        ]);
+
+        $controller = new EmployeeController;
+        $basePayload = [
+            'company_id' => $fx['company']->id,
+            'emp_code' => 'UL-0001',
+            'first_name' => 'Nitya',
+            'phone' => '9883832295',
+            'date_of_joining' => '2026-12-01',
+            'employment_status' => 'active',
+            'employment_type' => 'permanent',
+            'department_id' => $fx['dept']->id,
+            'work_location_id' => $fx['loc']->id,
+            'pay_group_id' => $fx['pg']->id,
+            'geofence_mode' => 'inherit',
+        ];
+
+        // Keeping the wrong user_id must still reject because Actual User owns the phone
+        try {
+            $controller->update(
+                Request::create("/admin/hrms/employees/{$emp->id}", 'PUT', array_merge($basePayload, [
+                    'user_id' => $wrongUser->id,
+                ])),
+                $emp,
+                new SalaryFormulaService
+            );
+            $this->fail('Expected ValidationException when keeping mismatched user_id.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('phone', $e->errors());
+        }
+
+        // Relinking to Actual User (who owns 9883832295) must now succeed
+        $res = $controller->update(
+            Request::create("/admin/hrms/employees/{$emp->id}", 'PUT', array_merge($basePayload, [
+                'user_id' => $actualUser->id,
+            ])),
+            $emp->fresh(),
+            new SalaryFormulaService
+        );
+        $this->assertSame(302, $res->getStatusCode());
+        $this->assertSame($actualUser->id, $emp->fresh()->user_id);
+
+        // Switching to Wrong User from an unlinked employee must fail
+        $emp->update(['user_id' => null]);
+        try {
+            $controller->update(
+                Request::create("/admin/hrms/employees/{$emp->id}", 'PUT', array_merge($basePayload, [
+                    'user_id' => $wrongUser->id,
+                ])),
+                $emp->fresh(),
+                new SalaryFormulaService
+            );
+            $this->fail('Expected ValidationException when linking an unlinked employee to another user while phone belongs to Actual User.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('phone', $e->errors());
+        }
+
+        // Unlinking an employee with mismatched user_id must succeed
+        $emp->update(['user_id' => $wrongUser->id]);
+        $unlinkRes = $controller->update(
+            Request::create("/admin/hrms/employees/{$emp->id}", 'PUT', array_merge($basePayload, [
+                'user_id' => null,
+            ])),
+            $emp->fresh(),
+            new SalaryFormulaService
+        );
+        $this->assertSame(302, $unlinkRes->getStatusCode());
+        $this->assertNull($emp->fresh()->user_id);
+    }
 }

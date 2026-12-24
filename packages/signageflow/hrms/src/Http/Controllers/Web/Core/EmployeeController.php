@@ -1005,8 +1005,11 @@ class EmployeeController extends Controller
                 if (IndianPhone::findDuplicateEmployeeId($normalizedPhone, $existing?->id)) {
                     $v->errors()->add('phone', "Mobile number {$normalizedPhone} is already assigned to another employee.");
                 }
-                $willCreateUser = ! $existing && $request->boolean('auto_create_user', $isMinimal) && empty($input['user_id']);
-                if (($willCreateUser || $existing?->user_id) && IndianPhone::findDuplicateUserId($normalizedPhone, $existing?->user_id)) {
+                $targetUserId = array_key_exists('user_id', $input)
+                    ? (is_numeric($input['user_id']) ? (int) $input['user_id'] : null)
+                    : ($existing?->user_id ? (int) $existing->user_id : null);
+                $willCreateUser = ! $existing && $request->boolean('auto_create_user', $isMinimal) && ! $targetUserId;
+                if (($willCreateUser || $targetUserId) && IndianPhone::findDuplicateUserId($normalizedPhone, $targetUserId)) {
                     $v->errors()->add('phone', "Mobile number {$normalizedPhone} is already used by another user login.");
                 }
             }
